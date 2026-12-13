@@ -4,11 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Dock from "@/app/ui/dock";
 import Focus from "@/app/ui/focus";
 import Home from "@/app/ui/home";
-import { PlusIcon } from "@/app/ui/icons";
+import { DownloadIcon, PlusIcon } from "@/app/ui/icons";
 import Overview from "@/app/ui/overview";
 import Review from "@/app/ui/review";
 import { buildGroups } from "@/lib/groups";
 import { MAX_PHOTOS, readPhotos, sortByTime, type Photo } from "@/lib/photos";
+import { makeZip, ZipTooLargeError } from "@/lib/zip";
 
 type Progress = { done: number; total: number };
 
@@ -22,6 +23,19 @@ type Summary = {
 /** 지금 크게 보고 있는 자리. null이면 전체 화면. */
 type Spot = { groupId: string; photoId: string } | null;
 
+/** 내려받기를 마친 기록 */
+type Finished = { count: number; seconds: number };
+
+function formatElapsed(seconds: number): string {
+  return seconds < 60 ? "1분 미만" : `${Math.round(seconds / 60).toLocaleString()}분`;
+}
+
+function zipName(count: number): string {
+  const now = new Date();
+  const day = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+  return `트립픽_${day}_${count}장.zip`;
+}
+
 const EMPTY_SUMMARY: Summary = { added: 0, duplicates: 0, unreadable: 0 };
 const INPUT_ID = "photo-input";
 
@@ -34,6 +48,11 @@ export default function PhotoBoard() {
   /** 고른 사진의 지문. 고른 순서대로 쌓인다. */
   const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
+  const [saving, setSaving] = useState<Progress | null>(null);
+  const [finished, setFinished] = useState<Finished | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  /** 처음 사진을 넣은 시각. 걸린 시간을 재는 데 쓴다. */
+  const startedAt = useRef<number | null>(null);
   const groups = useMemo(() => buildGroups(photos), [photos]);
   const inputRef = useRef<HTMLInputElement>(null);
   const thumbUrls = useRef<string[]>([]);
@@ -61,6 +80,7 @@ export default function PhotoBoard() {
     }
 
     setNotice(null);
+    if (startedAt.current === null) startedAt.current = Date.now();
     setProgress({ done: 0, total: files.length });
     const knownIds = new Set(photos.map((photo) => photo.id));
     const result = await readPhotos(files, knownIds, (done, total) =>
@@ -102,6 +122,36 @@ export default function PhotoBoard() {
         ? current.filter((id) => id !== photoId)
         : [...current, photoId],
     );
+  }
+
+  async function download() {
+    const files = pickedPhotos.map((photo) => photo.file);
+    if (files.length === 0 || saving) return;
+    setSaveError(null);
+    setSaving({ done: 0, total: files.length });
+    try {
+      const blob = await makeZip(files, (done, total) => setSaving({ done, total }));
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = zipName(files.length);
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setFinished({
+        count: files.length,
+        seconds: Math.round((Date.now() - (startedAt.current ?? Date.now())) / 1000),
+      });
+    } catch (error) {
+      setSaveError(
+        error instanceof ZipTooLargeError
+          ? "한 번에 받기에는 사진이 너무 커요. 몇 장을 빼고 나눠서 받아 주세요"
+          : "zip을 만들지 못했어요. 다시 눌러 주세요",
+      );
+    } finally {
+      setSaving(null);
+    }
   }
 
   function showPhoto(photoId: string) {
@@ -228,7 +278,38 @@ export default function PhotoBoard() {
           onRemove={togglePick}
           onShow={showPhoto}
           onClose={() => setReviewing(false)}
-        />
+        >
+          {finished && !saving && (
+            <p data-testid="done" className="mb-2 text-center text-sm tabular-nums">
+              {finished.count.toLocaleString()}장을 받았어요. 걸린 시간{" "}
+              {formatElapsed(finished.seconds)}
+            </p>
+          )}
+          {saveError && (
+            <p role="alert" className="mb-2 text-center text-[13px] text-danger">
+              {saveError}
+            </p>
+          )}
+          <button
+            type="button"
+            data-testid="download"
+            onClick={download}
+            disabled={pickedPhotos.length === 0 || saving !== null}
+            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-accent text-base font-semibold tabular-nums text-white transition-[transform,opacity] duration-150 ease-soft active:scale-[0.98] disabled:opacity-40"
+          >
+            {saving ? (
+              `zip 만드는 중 ${saving.done.toLocaleString()} / ${saving.total.toLocaleString()}`
+            ) : (
+              <>
+                <DownloadIcon size={20} />
+                원본 {pickedPhotos.length.toLocaleString()}장 zip으로 받기
+              </>
+            )}
+          </button>
+          <p className="mt-2 text-center text-xs leading-4 text-muted">
+            사진을 다시 압축하지 않아요. 해상도와 용량이 원본과 같아요
+          </p>
+        </Review>
       )}
     </>
   );
