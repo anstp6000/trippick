@@ -1,10 +1,11 @@
 import { CheckIcon, HeartIcon, LockIcon } from "@/app/ui/icons";
+import RoomEntry from "@/app/ui/room-entry";
 import type { InApp } from "@/lib/in-app";
 
 /** 설문에서 나온 걱정(지워질까 봐, 못 믿겠다, 직접 고르고 싶다)에 대한 약속 */
 const PROMISES = [
   "사진첩의 사진은 지우지 않아요",
-  "사진은 내 브라우저 밖으로 나가지 않아요",
+  "방을 만들지 않으면 사진은 내 브라우저 밖으로 나가지 않아요",
   "고르는 건 직접 해요. 대신 골라 주지 않아요",
 ];
 
@@ -159,6 +160,7 @@ export default function Home({
         <p className="mt-2 hidden text-center text-xs leading-4 text-muted pointer-fine:block">
           사진 파일을 이 창에 끌어다 놓아도 돼요
         </p>
+        <RoomEntry />
         <p className="mt-3 flex items-center justify-center gap-2 text-xs leading-4 text-muted">
           <LockIcon size={16} />
           설치, 가입 없이 바로 써요. 몇 장 골랐는지 숫자만 기록해요

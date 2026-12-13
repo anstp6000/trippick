@@ -1,5 +1,5 @@
-import PhotoBoard from "@/app/ui/photo-board";
+import AppShell from "@/app/ui/app-shell";
 
 export default function Home() {
-  return <PhotoBoard />;
+  return <AppShell />;
 }

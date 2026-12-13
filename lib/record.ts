@@ -12,7 +12,7 @@ export type DownloadRecord = {
 };
 
 /** 브라우저마다 한 번 만드는 무작위 번호. 이름, 메일, IP가 아니다. (D15) */
-function getVisitorId(): string {
+export function getVisitorId(): string {
   try {
     const known = window.localStorage.getItem(VISITOR_KEY);
     if (known) return known;
