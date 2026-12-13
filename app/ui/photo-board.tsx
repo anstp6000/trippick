@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import Dock from "@/app/ui/dock";
 import Focus from "@/app/ui/focus";
 import Home from "@/app/ui/home";
-import { DownloadIcon, PlusIcon, ShareIcon } from "@/app/ui/icons";
+import { DownloadIcon, HeartIcon, PlusIcon, ShareIcon } from "@/app/ui/icons";
 import Overview from "@/app/ui/overview";
 import Review from "@/app/ui/review";
 import Room from "@/app/ui/room";
@@ -26,7 +26,15 @@ import {
   writePicks,
 } from "@/lib/picks-store";
 import { recordDownload } from "@/lib/record";
-import { leaveRoom, readRoomId, readRoomIdOnServer, subscribeRoom } from "@/lib/room";
+import {
+  leaveRoom,
+  openRoom,
+  readRoomId,
+  readRoomIdOnServer,
+  RoomGoneError,
+  sendPicksToRoom,
+  subscribeRoom,
+} from "@/lib/room";
 import { makeZip, ZipTooLargeError } from "@/lib/zip";
 
 type Progress = { done: number; total: number };
@@ -89,6 +97,9 @@ export default function PhotoBoard() {
   const android = useSyncExternalStore(subscribeNothing, readAndroid, readAndroidOnServer);
   /** 주소에 방 번호가 있으면 같이 모으는 방을 보여 준다. 넣어 둔 사진은 그대로 남는다. (D29) */
   const roomId = useSyncExternalStore(subscribeRoom, readRoomId, readRoomIdOnServer);
+  /** 사진을 가져온 방. 있으면 고른 사진을 그 방에 올릴 수 있다. (D30) */
+  const [sourceRoom, setSourceRoom] = useState<string | null>(null);
+  const [sending, setSending] = useState<Progress | null>(null);
   const thumbUrls = useRef<string[]>([]);
   const inApp = useSyncExternalStore(subscribeNothing, readInApp, readInAppOnServer);
   /** 컴퓨터에서 사진 파일을 창 위로 끌고 있는 중인지 */
@@ -241,6 +252,39 @@ export default function PhotoBoard() {
     }
   }
 
+  // 고른 사진을 방에 올려 같이 간 사람들이 그 사진만 받게 한다. 끝나면 방 화면으로 간다. (D30)
+  async function sendToRoom() {
+    const total = pickedPhotos.length;
+    if (!sourceRoom || total === 0 || sending || saving) return;
+    setSaveError(null);
+    setSending({ done: 0, total });
+    try {
+      const sent = await sendPicksToRoom(
+        sourceRoom,
+        pickedPhotos.map((photo) => ({ sha: photo.id, file: photo.file })),
+        (done, all) => setSending({ done, total: all }),
+      );
+      if (sent === 0) {
+        setSaveError("방에 올리지 못했어요. 다시 눌러 주세요");
+        return;
+      }
+      openRoom(
+        sourceRoom,
+        sent < total
+          ? `고른 사진 ${total.toLocaleString()}장 중 ${sent.toLocaleString()}장을 방에 올렸어요. ${(total - sent).toLocaleString()}장은 올리지 못했어요`
+          : `고른 사진 ${sent.toLocaleString()}장을 방에 올렸어요. 링크를 보내면 다 같이 받을 수 있어요`,
+      );
+    } catch (error) {
+      setSaveError(
+        error instanceof RoomGoneError
+          ? "방이 없거나 지워졌어요. zip으로 받아 주세요"
+          : "방에 올리지 못했어요. 인터넷을 확인하고 다시 눌러 주세요",
+      );
+    } finally {
+      setSending(null);
+    }
+  }
+
   // 브라우저가 사진 파일 공유를 지원할 때만 공유 버튼을 보여 준다. (D13)
   const canShare =
     reviewing &&
@@ -253,6 +297,10 @@ export default function PhotoBoard() {
   const depth = (focusGroup >= 0 ? 1 : 0) + (reviewing ? 1 : 0);
   const pushed = useRef(0);
   const skipPop = useRef(false);
+  const lastRoom = useRef("");
+  useEffect(() => {
+    lastRoom.current = roomId;
+  }, [roomId]);
   useEffect(() => {
     if (depth > pushed.current) {
       for (let level = pushed.current; level < depth; level += 1) {
@@ -268,6 +316,12 @@ export default function PhotoBoard() {
     function onPop() {
       if (skipPop.current) {
         skipPop.current = false;
+        return;
+      }
+      // 방을 드나드는 뒤로 가기는 방 화면만 바뀐다. 여기서 연 화면은 닫지 않는다.
+      const roomNow = readRoomId();
+      if (roomNow !== lastRoom.current) {
+        lastRoom.current = roomNow;
         return;
       }
       if (pushed.current === 0) return;
@@ -344,6 +398,7 @@ export default function PhotoBoard() {
 
   /** 방에 모인 사진을 가져와서 바로 묶어 고른다. 방 화면을 닫고 사진을 넣는다. */
   function pickFromRoom(files: File[]) {
+    setSourceRoom(roomId);
     leaveRoom();
     void handleFiles(files);
   }
@@ -529,7 +584,7 @@ export default function PhotoBoard() {
       {hasPhotos && !reading && !roomId && (
         <Dock picked={pickedPhotos} onOpen={() => setReviewing(true)} />
       )}
-      {reviewing && (
+      {reviewing && !roomId && (
         <Review
           picked={pickedPhotos}
           onRemove={togglePick}
@@ -547,12 +602,32 @@ export default function PhotoBoard() {
               {saveError}
             </p>
           )}
+          {sourceRoom && (
+            <button
+              type="button"
+              data-testid="send-picks"
+              onClick={sendToRoom}
+              disabled={pickedPhotos.length === 0 || saving !== null || sending !== null}
+              className="mb-2 flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-accent text-base font-semibold tabular-nums text-white transition-[transform,opacity] duration-150 ease-soft active:scale-[0.98] disabled:opacity-40"
+            >
+              {sending ? (
+                `방에 올리는 중 ${sending.done.toLocaleString()} / ${sending.total.toLocaleString()}`
+              ) : (
+                <>
+                  <HeartIcon size={20} />
+                  고른 {pickedPhotos.length.toLocaleString()}장 방에 올리기
+                </>
+              )}
+            </button>
+          )}
           <button
             type="button"
             data-testid="download"
             onClick={download}
-            disabled={pickedPhotos.length === 0 || saving !== null}
-            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-accent text-base font-semibold tabular-nums text-white transition-[transform,opacity] duration-150 ease-soft active:scale-[0.98] disabled:opacity-40"
+            disabled={pickedPhotos.length === 0 || saving !== null || sending !== null}
+            className={`flex h-[52px] w-full items-center justify-center gap-2 rounded-xl text-base tabular-nums transition-[transform,opacity] duration-150 ease-soft active:scale-[0.98] disabled:opacity-40 ${
+              sourceRoom ? "bg-raised font-medium" : "bg-accent font-semibold text-white"
+            }`}
           >
             {saving ? (
               `zip 만드는 중 ${saving.done.toLocaleString()} / ${saving.total.toLocaleString()}`

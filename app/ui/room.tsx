@@ -8,12 +8,14 @@ import {
   downloadFromRoom,
   leaveRoom,
   loadRoom,
+  readRoomNote,
   roomLink,
   RoomGoneError,
   splitForZip,
   takeFromRoom,
   uploadToRoom,
   type RoomInfo,
+  type RoomPhoto,
 } from "@/lib/room";
 
 const INPUT_ID = "room-input";
@@ -41,7 +43,10 @@ export default function Room({
   const [gone, setGone] = useState(false);
   const [failed, setFailed] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [notes, setNotes] = useState<string[]>([]);
+  const [notes, setNotes] = useState<string[]>(() => {
+    const note = readRoomNote(roomId);
+    return note ? [note] : [];
+  });
   const [copied, setCopied] = useState(false);
   // 폰에는 내가 찍은 사진이 이미 있으니 빼고 받는 것이 기본이다. 컴퓨터에서는 전부 받는다.
   const [withoutMine, setWithoutMine] = useState(
@@ -134,19 +139,25 @@ export default function Room({
   const wanted = withoutMine ? photos.filter((photo) => !photo.mine) : photos;
   const wantedBytes = wanted.reduce((sum, photo) => sum + photo.size, 0);
   const zipCount = splitForZip(wanted).length;
+  /** 같이 간 사람이 고른 사진. 있으면 이것만 따로 받을 수 있다. (D30) */
+  const best = photos.filter((photo) => photo.picked);
+  const bestBytes = best.reduce((sum, photo) => sum + photo.size, 0);
 
-  async function download() {
-    if (wanted.length === 0 || busy) return;
+  async function download(list: RoomPhoto[], label?: string) {
+    if (list.length === 0 || busy) return;
     setNotes([]);
-    setProgress({ kind: "down", done: 0, total: wanted.length });
+    setProgress({ kind: "down", done: 0, total: list.length });
     try {
-      const missed = await downloadFromRoom(roomId, wanted, (done, total) =>
-        setProgress({ kind: "down", done, total }),
+      const missed = await downloadFromRoom(
+        roomId,
+        list,
+        (done, total) => setProgress({ kind: "down", done, total }),
+        label,
       );
       setNotes(
         missed > 0
           ? [`${missed.toLocaleString()}장은 받지 못했어요. 다시 눌러 주세요`]
-          : [`${wanted.length.toLocaleString()}장을 받았어요. 원래 파일 그대로예요`],
+          : [`${list.length.toLocaleString()}장을 받았어요. 원래 파일 그대로예요`],
       );
     } catch (error) {
       if (error instanceof RoomGoneError) setGone(true);
@@ -306,6 +317,25 @@ export default function Room({
             </ul>
           )}
 
+          {best.length > 0 && (
+            <div data-testid="room-best" className="mt-5 rounded-2xl border border-line px-4 py-4">
+              <p className="text-[17px] font-semibold">고른 사진이 올라왔어요</p>
+              <p className="mt-1 text-sm leading-5 text-sub tabular-nums">
+                같이 간 사람이 고른 {best.length.toLocaleString()}장이에요. {formatSize(bestBytes)},
+                원래 파일 그대로 받아요
+              </p>
+              <button
+                type="button"
+                data-testid="room-best-download"
+                onClick={() => download(best, "고른사진")}
+                className="mt-3 flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-ink text-base font-semibold tabular-nums text-white transition-transform duration-150 ease-soft active:scale-[0.98]"
+              >
+                <DownloadIcon size={18} />
+                고른 사진 {best.length.toLocaleString()}장 받기
+              </button>
+            </div>
+          )}
+
           <div className="mt-5 flex flex-col gap-2">
             <label
               htmlFor={INPUT_ID}
@@ -346,7 +376,7 @@ export default function Room({
               <button
                 type="button"
                 data-testid="room-download"
-                onClick={download}
+                onClick={() => download(wanted)}
                 disabled={wanted.length === 0}
                 className="mt-3 flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-ink text-base font-semibold text-white transition-transform duration-150 ease-soft active:scale-[0.98] disabled:opacity-40"
               >

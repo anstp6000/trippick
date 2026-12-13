@@ -1,6 +1,7 @@
 // 같이 간 사람들이 사진을 모으는 "방"의 서버 쪽 일.
 // 방 번호(무작위 값)를 아는 사람만 올리고 받을 수 있다. 저장 공간은 비공개라서
 // 올리기와 받기는 이 함수가 내주는 잠깐 쓰는 주소로만 된다. 방은 7일 뒤 지운다. (D29)
+// 한 사람이 고른 사진을 방에 알리면 다른 사람들이 그 사진만 받을 수 있다. (D30)
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -76,7 +77,7 @@ async function info(body: Body): Promise<Response> {
   if (!expiresAt) return fail("no-room", 404);
   const { data, error } = await admin
     .from("room_photos")
-    .select("sha256, name, size_bytes, taken_at, uploader_id")
+    .select("sha256, name, size_bytes, taken_at, uploader_id, picked")
     .eq("room_id", roomId)
     .order("taken_at", { ascending: true, nullsFirst: false })
     .order("id", { ascending: true })
@@ -94,6 +95,7 @@ async function info(body: Body): Promise<Response> {
       size: row.size_bytes,
       takenAt: row.taken_at,
       mine: row.uploader_id === visitorId,
+      picked: row.picked === true,
     })),
   });
 }
@@ -232,7 +234,44 @@ async function signDownload(body: Body): Promise<Response> {
   });
 }
 
-/** 지울 때가 지난 방의 사진과 기록을 지운다. 하루에 한 번 불린다. 누가 불러도 결과는 같다. */
+/**
+ * 방의 "고른 사진" 목록을 보낸 목록으로 바꾼다. 방에 있는 사진만 표시된다.
+ * 마지막으로 보낸 목록만 남는다. 빈 목록을 보내면 표시가 모두 지워진다.
+ */
+async function setPicks(body: Body): Promise<Response> {
+  const roomId = uuid(body.roomId);
+  const shas = Array.isArray(body.shas)
+    ? [
+        ...new Set(
+          body.shas.filter((sha): sha is string => typeof sha === "string" && SHA.test(sha)),
+        ),
+      ].slice(0, ROOM_MAX_PHOTOS)
+    : null;
+  if (!roomId || !shas) return fail("bad-request");
+  if (!(await findRoom(roomId))) return fail("no-room", 404);
+
+  const { error: clearError } = await admin
+    .from("room_photos")
+    .update({ picked: false })
+    .eq("room_id", roomId)
+    .eq("picked", true);
+  if (clearError) return fail("not-saved", 500);
+
+  let picked = 0;
+  for (let start = 0; start < shas.length; start += 100) {
+    const { data, error } = await admin
+      .from("room_photos")
+      .update({ picked: true })
+      .eq("room_id", roomId)
+      .in("sha256", shas.slice(start, start + 100))
+      .select("sha256");
+    if (error) return fail("not-saved", 500);
+    picked += data?.length ?? 0;
+  }
+  return reply({ ok: true, picked });
+}
+
+/** 지울 때가 지난 방의 사진과 기록을 지운다. 한 시간마다 불린다. 누가 불러도 결과는 같다. */
 async function cleanup(): Promise<Response> {
   const { data: rooms, error } = await admin
     .from("rooms")
@@ -290,6 +329,8 @@ Deno.serve(async (request: Request) => {
         return await confirm(body);
       case "sign-download":
         return await signDownload(body);
+      case "set-picks":
+        return await setPicks(body);
       case "cleanup":
         return await cleanup();
       default:

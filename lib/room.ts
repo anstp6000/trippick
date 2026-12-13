@@ -26,6 +26,8 @@ export type RoomPhoto = {
   takenAt: string | null;
   /** 이 브라우저에서 올린 사진인지 */
   mine: boolean;
+  /** 같이 간 사람이 고른 사진인지 (D30) */
+  picked: boolean;
 };
 
 export type RoomInfo = {
@@ -80,8 +82,18 @@ function go(search: string): void {
   window.scrollTo({ top: 0 });
 }
 
-export function openRoom(roomId: string): void {
+/** 방 화면을 열면서 한 번 보여 줄 안내 */
+let entryNote: { roomId: string; text: string; at: number } | null = null;
+
+export function openRoom(roomId: string, note?: string): void {
+  entryNote = note ? { roomId, text: note, at: Date.now() } : null;
   go(`?room=${roomId}`);
+}
+
+/** 방금 방을 열면서 남긴 안내가 있으면 돌려준다. */
+export function readRoomNote(roomId: string): string {
+  if (!entryNote || entryNote.roomId !== roomId) return "";
+  return Date.now() - entryNote.at < 5000 ? entryNote.text : "";
 }
 
 export function leaveRoom(): void {
@@ -245,6 +257,28 @@ export async function uploadToRoom(
   return result;
 }
 
+/**
+ * 고른 사진을 방에 알린다. 방에 없는 사진은 먼저 올린다. (D30)
+ * 방에는 마지막으로 보낸 목록만 남는다. 방에 고른 사진으로 표시된 장수를 돌려준다.
+ */
+export async function sendPicksToRoom(
+  roomId: string,
+  photos: { sha: string; file: File }[],
+  onProgress: (done: number, total: number) => void,
+): Promise<number> {
+  await uploadToRoom(
+    roomId,
+    photos.map((photo) => photo.file),
+    onProgress,
+  );
+  const answer = await call({
+    action: "set-picks",
+    roomId,
+    shas: photos.map((photo) => photo.sha),
+  });
+  return Number(answer.picked ?? 0);
+}
+
 function save(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -326,6 +360,8 @@ export async function downloadFromRoom(
   roomId: string,
   photos: RoomPhoto[],
   onProgress: (done: number, total: number) => void,
+  /** zip 이름에 들어가는 말 */
+  label = "모은사진",
 ): Promise<number> {
   const parts = splitForZip(photos);
   let done = 0;
@@ -342,7 +378,7 @@ export async function downloadFromRoom(
     if (got.length === 0) continue;
     const zip = await makeZip(got);
     const order = parts.length > 1 ? `_${index + 1}` : "";
-    save(zip, `트립픽_모은사진_${photos.length}장${order}.zip`);
+    save(zip, `트립픽_${label}_${photos.length}장${order}.zip`);
     // 다음 zip을 받기 전에 브라우저가 앞의 파일을 저장할 틈을 준다.
     if (index < parts.length - 1) await new Promise((resolve) => window.setTimeout(resolve, 1500));
   }
