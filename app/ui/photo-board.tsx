@@ -1,14 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Dock from "@/app/ui/dock";
 import Focus from "@/app/ui/focus";
 import Home from "@/app/ui/home";
-import { DownloadIcon, PlusIcon } from "@/app/ui/icons";
+import { DownloadIcon, PlusIcon, ShareIcon } from "@/app/ui/icons";
 import Overview from "@/app/ui/overview";
 import Review from "@/app/ui/review";
 import { buildGroups } from "@/lib/groups";
 import { MAX_PHOTOS, readPhotos, sortByTime, type Photo } from "@/lib/photos";
+import {
+  parsePicks,
+  readPicksOnServer,
+  readPicksRaw,
+  subscribePicks,
+  writePicks,
+} from "@/lib/picks-store";
 import { recordDownload } from "@/lib/record";
 import { makeZip, ZipTooLargeError } from "@/lib/zip";
 
@@ -41,6 +48,9 @@ function zipName(count: number): string {
   return `트립픽_${day}_${count}장.zip`;
 }
 
+/** 폰 공유 창으로 한 번에 넘기는 장수 (D13, 가정) */
+const SHARE_LIMIT = 30;
+
 const EMPTY_SUMMARY: Summary = { added: 0, duplicates: 0, unreadable: 0 };
 const INPUT_ID = "photo-input";
 
@@ -50,8 +60,9 @@ export default function PhotoBoard() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [spot, setSpot] = useState<Spot>(null);
-  /** 고른 사진의 지문. 고른 순서대로 쌓인다. */
-  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  /** 고른 사진의 지문. 고른 순서대로 쌓이고 브라우저에 저장된다. (D3) */
+  const picksRaw = useSyncExternalStore(subscribePicks, readPicksRaw, readPicksOnServer);
+  const pickedIds = useMemo(() => parsePicks(picksRaw), [picksRaw]);
   const [reviewing, setReviewing] = useState(false);
   const [saving, setSaving] = useState<Progress | null>(null);
   const [finished, setFinished] = useState<Finished | null>(null);
@@ -122,11 +133,51 @@ export default function PhotoBoard() {
   }, [photos, pickedIds]);
 
   function togglePick(photoId: string) {
-    setPickedIds((current) =>
+    // 화면에 그려진 값이 아니라 저장된 값에서 바로 계산한다. 빠르게 연달아 눌러도 빠지지 않는다.
+    const current = parsePicks(readPicksRaw());
+    writePicks(
       current.includes(photoId)
         ? current.filter((id) => id !== photoId)
         : [...current, photoId],
     );
+  }
+
+  // 고른 사진이 있는 채로 창을 닫으려 하면 브라우저가 한 번 물어본다.
+  const hasPicked = pickedPhotos.length > 0;
+  useEffect(() => {
+    if (!hasPicked) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasPicked]);
+
+  function finish(count: number, method: "zip" | "share") {
+    const seconds = secondsSince(startedAt.current);
+    setFinished({ count, seconds });
+    recordDownload({
+      addedCount: summary.added,
+      duplicateCount: summary.duplicates,
+      groupCount: similarGroups,
+      pickedCount: count,
+      elapsedSeconds: seconds,
+      method,
+    });
+  }
+
+  async function share() {
+    const files = pickedPhotos.map((photo) => photo.file);
+    if (files.length === 0 || files.length > SHARE_LIMIT) return;
+    setSaveError(null);
+    try {
+      await navigator.share({ files });
+      finish(files.length, "share");
+    } catch (error) {
+      // 공유 창을 그냥 닫은 것은 실패가 아니다.
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setSaveError("공유하지 못했어요. zip으로 받아 주세요");
+    }
   }
 
   async function download() {
@@ -144,16 +195,7 @@ export default function PhotoBoard() {
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      const seconds = secondsSince(startedAt.current);
-      setFinished({ count: files.length, seconds });
-      recordDownload({
-        addedCount: summary.added,
-        duplicateCount: summary.duplicates,
-        groupCount: similarGroups,
-        pickedCount: files.length,
-        elapsedSeconds: seconds,
-        method: "zip",
-      });
+      finish(files.length, "zip");
     } catch (error) {
       setSaveError(
         error instanceof ZipTooLargeError
@@ -164,6 +206,13 @@ export default function PhotoBoard() {
       setSaving(null);
     }
   }
+
+  // 브라우저가 사진 파일 공유를 지원할 때만 공유 버튼을 보여 준다. (D13)
+  const canShare =
+    reviewing &&
+    pickedPhotos.length > 0 &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [pickedPhotos[0].file] });
 
   function showPhoto(photoId: string) {
     setSpot({ groupId: "", photoId });
@@ -210,7 +259,11 @@ export default function PhotoBoard() {
         </main>
       ) : !hasPhotos ? (
         <>
-          <Home inputId={INPUT_ID} />
+          <Home
+            inputId={INPUT_ID}
+            rememberedCount={pickedIds.length}
+            onReset={() => writePicks([])}
+          />
           {notice && <Notice text={notice} />}
         </>
       ) : focusGroup >= 0 ? (
@@ -257,6 +310,12 @@ export default function PhotoBoard() {
             <p className="mt-1 text-xs leading-4 text-muted tabular-nums">
               찍은 시각이 없는 사진 {unknownTime.toLocaleString()}장은 닮은 사진 옆에
               붙이거나 맨 아래에 모았어요. 카톡에서 원본으로 받으면 시간 순이 맞아요
+            </p>
+          )}
+          {pickedIds.length > pickedPhotos.length && (
+            <p data-testid="missing-picks" className="mt-1 text-xs leading-4 text-muted tabular-nums">
+              지난번에 고른 사진 중 {(pickedIds.length - pickedPhotos.length).toLocaleString()}
+              장은 아직 넣지 않았어요
             </p>
           )}
           {notice && <Notice text={notice} />}
@@ -317,6 +376,20 @@ export default function PhotoBoard() {
               </>
             )}
           </button>
+          {canShare && (
+            <button
+              type="button"
+              data-testid="share"
+              onClick={share}
+              disabled={pickedPhotos.length === 0 || pickedPhotos.length > SHARE_LIMIT}
+              className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-raised text-sm font-medium transition-[transform,background-color,opacity] duration-150 ease-soft active:scale-[0.98] active:bg-pressed disabled:opacity-40"
+            >
+              <ShareIcon size={18} />
+              {pickedPhotos.length > SHARE_LIMIT
+                ? `공유는 ${SHARE_LIMIT}장까지. zip으로 받아 주세요`
+                : "공유하기"}
+            </button>
+          )}
           <p className="mt-2 text-center text-xs leading-4 text-muted">
             사진을 다시 압축하지 않아요. 해상도와 용량이 원본과 같아요
           </p>

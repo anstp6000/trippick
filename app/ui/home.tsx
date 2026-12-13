@@ -44,7 +44,16 @@ function SamplePhoto() {
   );
 }
 
-export default function Home({ inputId }: { inputId: string }) {
+export default function Home({
+  inputId,
+  rememberedCount,
+  onReset,
+}: {
+  inputId: string;
+  /** 지난번에 고른 장수. 0이면 처음 온 것이다. */
+  rememberedCount: number;
+  onReset: () => void;
+}) {
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-6 pt-5">
       <p className="text-[17px] font-semibold">트립픽</p>
@@ -84,6 +93,24 @@ export default function Home({ inputId }: { inputId: string }) {
       </ul>
 
       <div className="mt-auto pt-6">
+        {rememberedCount > 0 && (
+          <div
+            data-testid="remembered"
+            className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-raised px-4 py-3 text-[13px] leading-5"
+          >
+            <p className="tabular-nums">
+              지난번에 고른 {rememberedCount.toLocaleString()}장이 있어요. 같은 사진을
+              다시 넣으면 하트가 돌아와요
+            </p>
+            <button
+              type="button"
+              onClick={onReset}
+              className="h-9 flex-none rounded-[10px] bg-white px-3 font-medium transition-colors duration-150 ease-soft active:bg-pressed"
+            >
+              처음부터 다시
+            </button>
+          </div>
+        )}
         <label
           htmlFor={inputId}
           className="flex h-[52px] cursor-pointer items-center justify-center rounded-xl bg-accent text-base font-semibold text-white transition-transform duration-150 ease-soft active:scale-[0.98]"
