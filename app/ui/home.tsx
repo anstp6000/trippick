@@ -1,4 +1,11 @@
-import { HeartIcon, LockIcon } from "@/app/ui/icons";
+import { CheckIcon, HeartIcon, LockIcon } from "@/app/ui/icons";
+
+/** 설문에서 나온 걱정(지워질까 봐, 못 믿겠다, 직접 고르고 싶다)에 대한 약속 */
+const PROMISES = [
+  "사진첩의 사진은 지우지 않아요",
+  "사진은 내 브라우저 밖으로 나가지 않아요",
+  "고르는 건 직접 해요. 대신 골라 주지 않아요",
+];
 
 /** 첫 화면에 보여 주는 예시 그림. 실제 사진이 아니라 코드로 그린 그림이다. */
 function SamplePhoto() {
@@ -49,11 +56,12 @@ export default function Home({ inputId }: { inputId: string }) {
           보낼 것만 빠르게
         </h1>
         <p className="mt-3 text-[15px] leading-[22px] text-sub">
-          여러 폰의 사진을 한 번에 넣으면 겹치는 사진은 빼고, 비슷한 사진을 한
-          묶음씩 크게 보여 드려요. 마음에 드는 사진에 하트만 누르세요
+          여러 폰의 사진을 한 번에 넣으면 비슷한 사진을 한 묶음씩 크게 보여
+          드려요. 눈 감은 사진도 확대해서 바로 비교하고, 마음에 드는 사진에
+          하트만 누르세요
         </p>
 
-        <div className="relative mt-5 aspect-[4/3] overflow-hidden rounded-2xl bg-raised">
+        <div className="relative mt-5 aspect-[3/2] overflow-hidden rounded-2xl bg-raised">
           <SamplePhoto />
           <span className="absolute left-3 top-3 rounded-md bg-ink/60 px-2 py-1 text-xs text-white">
             비슷한 사진 4장 중 2번째
@@ -64,16 +72,16 @@ export default function Home({ inputId }: { inputId: string }) {
         </div>
       </div>
 
-      <ol className="mt-6 grid grid-cols-3 gap-2 text-[13px] leading-5 text-sub">
-        {["사진 넣기", "하트 누르기", "원본 받기"].map((step, index) => (
-          <li key={step} className="rounded-xl bg-raised px-3 py-3">
-            <span className="block text-xs tabular-nums text-muted">
-              {index + 1}
+      <ul className="mt-5 flex flex-col gap-2 text-sm leading-5">
+        {PROMISES.map((promise) => (
+          <li key={promise} className="flex items-center gap-2">
+            <span className="grid size-5 flex-none place-items-center rounded-full bg-raised text-ink">
+              <CheckIcon size={12} />
             </span>
-            <span className="font-medium text-ink">{step}</span>
+            {promise}
           </li>
         ))}
-      </ol>
+      </ul>
 
       <div className="mt-auto pt-6">
         <label
@@ -84,10 +92,7 @@ export default function Home({ inputId }: { inputId: string }) {
         </label>
         <p className="mt-3 flex items-center justify-center gap-2 text-xs leading-4 text-muted">
           <LockIcon size={16} />
-          사진은 내 브라우저 밖으로 나가지 않아요
-        </p>
-        <p className="mt-1 text-center text-xs leading-4 text-muted">
-          몇 장 골랐는지 숫자만 기록해요
+          설치, 가입 없이 바로 써요. 몇 장 골랐는지 숫자만 기록해요
         </p>
       </div>
     </main>
