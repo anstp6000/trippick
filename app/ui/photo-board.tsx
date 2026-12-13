@@ -10,6 +10,8 @@ import Review from "@/app/ui/review";
 import { buildGroups } from "@/lib/groups";
 import {
   kakaoExternalUrl,
+  readAndroid,
+  readAndroidOnServer,
   readInApp,
   readInAppOnServer,
   subscribeNothing,
@@ -61,6 +63,8 @@ const SHARE_LIMIT = 30;
 
 const EMPTY_SUMMARY: Summary = { added: 0, duplicates: 0, unreadable: 0, heic: 0 };
 const INPUT_ID = "photo-input";
+/** 안드로이드에서 사진 고르기 창 대신 파일 창을 여는 입력 칸 (D28) */
+const FILES_INPUT_ID = "photo-files-input";
 
 export default function PhotoBoard() {
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -79,6 +83,8 @@ export default function PhotoBoard() {
   const startedAt = useRef<number | null>(null);
   const groups = useMemo(() => buildGroups(photos), [photos]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const filesInputRef = useRef<HTMLInputElement>(null);
+  const android = useSyncExternalStore(subscribeNothing, readAndroid, readAndroidOnServer);
   const thumbUrls = useRef<string[]>([]);
   const inApp = useSyncExternalStore(subscribeNothing, readInApp, readInAppOnServer);
   /** 컴퓨터에서 사진 파일을 창 위로 끌고 있는 중인지 */
@@ -95,6 +101,7 @@ export default function PhotoBoard() {
 
   async function handleFiles(given: File[]) {
     if (inputRef.current) inputRef.current.value = "";
+    if (filesInputRef.current) filesInputRef.current.value = "";
     if (given.length === 0 || progress !== null) return;
 
     const notes: string[] = [];
@@ -354,6 +361,20 @@ export default function PhotoBoard() {
         disabled={reading}
         onChange={(event) => handleFiles(Array.from(event.target.files ?? []))}
       />
+      {android && (
+        // 사진이 아닌 종류를 하나 섞어 두면 안드로이드가 사진 고르기 창(100장까지) 대신 파일 창을 연다.
+        // 사진이 아닌 파일은 handleFiles에서 걸러진다.
+        <input
+          ref={filesInputRef}
+          id={FILES_INPUT_ID}
+          type="file"
+          accept="image/*,text/plain"
+          multiple
+          className="sr-only"
+          disabled={reading}
+          onChange={(event) => handleFiles(Array.from(event.target.files ?? []))}
+        />
+      )}
 
       {reading ? (
         <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4">
@@ -377,6 +398,7 @@ export default function PhotoBoard() {
         <>
           <Home
             inputId={INPUT_ID}
+            filesInputId={android ? FILES_INPUT_ID : ""}
             rememberedCount={pickedIds.length}
             onReset={() => writePicks([])}
             inApp={inApp}
@@ -399,13 +421,23 @@ export default function PhotoBoard() {
         <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-6 pt-5">
           <header className="flex items-center justify-between">
             <p className="text-[17px] font-semibold">트립픽</p>
-            <label
-              htmlFor={INPUT_ID}
-              className="flex h-9 cursor-pointer items-center gap-1 rounded-[10px] bg-raised px-3 text-[13px] font-medium transition-colors duration-150 ease-soft active:bg-pressed"
-            >
-              <PlusIcon size={16} />
-              사진 더 넣기
-            </label>
+            <div className="flex items-center gap-2">
+              {android && (
+                <label
+                  htmlFor={FILES_INPUT_ID}
+                  className="flex h-9 cursor-pointer items-center rounded-[10px] px-2 text-[13px] font-medium text-sub transition-colors duration-150 ease-soft active:bg-pressed"
+                >
+                  파일에서 넣기
+                </label>
+              )}
+              <label
+                htmlFor={INPUT_ID}
+                className="flex h-9 cursor-pointer items-center gap-1 rounded-[10px] bg-raised px-3 text-[13px] font-medium transition-colors duration-150 ease-soft active:bg-pressed"
+              >
+                <PlusIcon size={16} />
+                사진 더 넣기
+              </label>
+            </div>
           </header>
 
           <p

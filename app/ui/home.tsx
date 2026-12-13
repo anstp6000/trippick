@@ -47,12 +47,15 @@ function SamplePhoto() {
 
 export default function Home({
   inputId,
+  filesInputId,
   rememberedCount,
   onReset,
   inApp,
   externalUrl,
 }: {
   inputId: string;
+  /** 안드로이드에서 파일 창으로 고르는 입력 칸. 안드로이드가 아니면 빈 글자 (D28) */
+  filesInputId: string;
   /** 지난번에 고른 장수. 0이면 처음 온 것이다. */
   rememberedCount: number;
   onReset: () => void;
@@ -144,6 +147,15 @@ export default function Home({
         >
           사진 고르기
         </label>
+        {filesInputId && (
+          <label
+            htmlFor={filesInputId}
+            data-testid="files-button"
+            className="mt-2 flex h-11 cursor-pointer items-center justify-center rounded-xl text-[14px] font-medium text-sub transition-colors duration-150 ease-soft active:bg-pressed"
+          >
+            100장보다 많으면 파일에서 고르기
+          </label>
+        )}
         <p className="mt-2 hidden text-center text-xs leading-4 text-muted pointer-fine:block">
           사진 파일을 이 창에 끌어다 놓아도 돼요
         </p>
