@@ -16,9 +16,10 @@ export type Photo = {
   takenAt: number;
   /** 사진에 찍은 시각 기록이 없어서 파일이 바뀐 시각을 대신 썼으면 true */
   timeEstimated: boolean;
-  /** 밝기 무늬 64칸. 32칸씩 두 숫자에 나눠 담는다. (D10) */
-  patternHigh: number;
-  patternLow: number;
+  /** 가로세로 32칸으로 줄인 밝기 그림. 두 사진을 겹쳐 볼 때 쓴다. (D10) */
+  gray: Float32Array;
+  /** 색 분포. 그림을 네 칸으로 나누고 칸마다 64가지 색이 차지하는 비율을 적는다. (D10) */
+  colors: Float32Array;
   /** 선명한 정도. 클수록 또렷하다. (D11) */
   sharpness: number;
 };
@@ -73,43 +74,55 @@ function toGray(image: ImageData): Float32Array {
   return gray;
 }
 
-/**
- * 밝기 무늬 64칸을 만든다. 그림을 가로 9칸, 세로 8칸으로 나눠 평균 밝기를 구하고
- * 옆 칸보다 밝은지 어두운지를 한 칸씩 적는다. 비슷한 사진은 무늬가 거의 같다.
- */
-function makePattern(
-  gray: Float32Array,
-  width: number,
-  height: number,
-): { patternHigh: number; patternLow: number } {
-  const columns = 9;
-  const rows = 8;
-  const sums = new Float64Array(columns * rows);
-  const counts = new Uint32Array(columns * rows);
+/** 겹쳐 보기에 쓰는 밝기 그림의 한 변 칸 수 */
+export const GRAY_GRID = 32;
+/** 색을 빨강, 초록, 파랑 4단계씩 64가지로 나눈다 */
+const COLOR_KINDS = 64;
+
+/** 밝기 그림을 가로세로 32칸으로 줄인다. 칸마다 그 안에 든 점들의 평균 밝기를 적는다. */
+function makeGrayGrid(gray: Float32Array, width: number, height: number): Float32Array {
+  const cells = GRAY_GRID * GRAY_GRID;
+  const sums = new Float64Array(cells);
+  const counts = new Uint32Array(cells);
   for (let y = 0; y < height; y += 1) {
-    const row = Math.min(rows - 1, Math.floor((y * rows) / height));
+    const row = Math.min(GRAY_GRID - 1, Math.floor((y * GRAY_GRID) / height));
     for (let x = 0; x < width; x += 1) {
-      const column = Math.min(columns - 1, Math.floor((x * columns) / width));
-      sums[row * columns + column] += gray[y * width + x];
-      counts[row * columns + column] += 1;
+      const column = Math.min(GRAY_GRID - 1, Math.floor((x * GRAY_GRID) / width));
+      sums[row * GRAY_GRID + column] += gray[y * width + x];
+      counts[row * GRAY_GRID + column] += 1;
     }
   }
-  let patternHigh = 0;
-  let patternLow = 0;
-  let bit = 0;
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns - 1; column += 1) {
-      const left = sums[row * columns + column] / Math.max(1, counts[row * columns + column]);
-      const right =
-        sums[row * columns + column + 1] / Math.max(1, counts[row * columns + column + 1]);
-      if (left > right) {
-        if (bit < 32) patternHigh = (patternHigh | (1 << bit)) >>> 0;
-        else patternLow = (patternLow | (1 << (bit - 32))) >>> 0;
-      }
-      bit += 1;
+  const grid = new Float32Array(cells);
+  for (let cell = 0; cell < cells; cell += 1) {
+    grid[cell] = sums[cell] / Math.max(1, counts[cell]);
+  }
+  return grid;
+}
+
+/**
+ * 색 분포를 만든다. 그림을 위아래, 좌우 네 칸으로 나누고
+ * 칸마다 64가지 색이 각각 얼마나 차지하는지 적는다. 네 칸을 더하면 1이 된다.
+ */
+function makeColors(image: ImageData): Float32Array {
+  const { data, width, height } = image;
+  const counts = new Float64Array(4 * COLOR_KINDS);
+  const totals = new Float64Array(4);
+  for (let y = 0; y < height; y += 1) {
+    const half = Math.min(1, Math.floor((y * 2) / height)) * 2;
+    for (let x = 0; x < width; x += 1) {
+      const quarter = half + Math.min(1, Math.floor((x * 2) / width));
+      const at = (y * width + x) * 4;
+      const kind = (data[at] >> 6) * 16 + (data[at + 1] >> 6) * 4 + (data[at + 2] >> 6);
+      counts[quarter * COLOR_KINDS + kind] += 1;
+      totals[quarter] += 1;
     }
   }
-  return { patternHigh, patternLow };
+  const colors = new Float32Array(4 * COLOR_KINDS);
+  for (let index = 0; index < colors.length; index += 1) {
+    const total = Math.max(1, totals[Math.floor(index / COLOR_KINDS)]);
+    colors[index] = counts[index] / total / 4;
+  }
+  return colors;
 }
 
 /** 선명한 정도를 잰다. 이웃한 점과 밝기 차이가 클수록 또렷한 사진이다. */
@@ -134,10 +147,10 @@ function measureSharpness(gray: Float32Array, width: number, height: number): nu
 
 type Looked = Pick<
   Photo,
-  "thumbUrl" | "width" | "height" | "patternHigh" | "patternLow" | "sharpness"
+  "thumbUrl" | "width" | "height" | "gray" | "colors" | "sharpness"
 >;
 
-/** 사진을 한 번 열어 작은 그림, 밝기 무늬, 선명한 정도를 함께 만든다. */
+/** 사진을 한 번 열어 작은 그림, 닮음을 잴 재료, 선명한 정도를 함께 만든다. */
 async function lookAt(file: File): Promise<Looked> {
   const bitmap = await createImageBitmap(file);
   try {
@@ -150,15 +163,17 @@ async function lookAt(file: File): Promise<Looked> {
     if (!context) throw new Error("canvas를 쓸 수 없어요");
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
-    const gray = toGray(context.getImageData(0, 0, canvas.width, canvas.height));
-    const pattern = makePattern(gray, canvas.width, canvas.height);
-    const sharpness = measureSharpness(gray, canvas.width, canvas.height);
+    const image = context.getImageData(0, 0, canvas.width, canvas.height);
+    const fullGray = toGray(image);
+    const gray = makeGrayGrid(fullGray, canvas.width, canvas.height);
+    const colors = makeColors(image);
+    const sharpness = measureSharpness(fullGray, canvas.width, canvas.height);
 
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", 0.8),
     );
     if (!blob) throw new Error("작은 그림을 만들지 못했어요");
-    return { thumbUrl: URL.createObjectURL(blob), width, height, ...pattern, sharpness };
+    return { thumbUrl: URL.createObjectURL(blob), width, height, gray, colors, sharpness };
   } finally {
     bitmap.close();
   }
