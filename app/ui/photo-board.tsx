@@ -9,6 +9,7 @@ import Overview from "@/app/ui/overview";
 import Review from "@/app/ui/review";
 import { buildGroups } from "@/lib/groups";
 import { MAX_PHOTOS, readPhotos, sortByTime, type Photo } from "@/lib/photos";
+import { recordDownload } from "@/lib/record";
 import { makeZip, ZipTooLargeError } from "@/lib/zip";
 
 type Progress = { done: number; total: number };
@@ -28,6 +29,10 @@ type Finished = { count: number; seconds: number };
 
 function formatElapsed(seconds: number): string {
   return seconds < 60 ? "1분 미만" : `${Math.round(seconds / 60).toLocaleString()}분`;
+}
+
+function secondsSince(start: number | null): number {
+  return start === null ? 0 : Math.round((Date.now() - start) / 1000);
 }
 
 function zipName(count: number): string {
@@ -139,9 +144,15 @@ export default function PhotoBoard() {
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      setFinished({
-        count: files.length,
-        seconds: Math.round((Date.now() - (startedAt.current ?? Date.now())) / 1000),
+      const seconds = secondsSince(startedAt.current);
+      setFinished({ count: files.length, seconds });
+      recordDownload({
+        addedCount: summary.added,
+        duplicateCount: summary.duplicates,
+        groupCount: similarGroups,
+        pickedCount: files.length,
+        elapsedSeconds: seconds,
+        method: "zip",
       });
     } catch (error) {
       setSaveError(
