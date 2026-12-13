@@ -1,0 +1,95 @@
+import { HeartIcon, LockIcon } from "@/app/ui/icons";
+
+/** 첫 화면에 보여 주는 예시 그림. 실제 사진이 아니라 코드로 그린 그림이다. */
+function SamplePhoto() {
+  return (
+    <svg
+      viewBox="0 0 120 86"
+      preserveAspectRatio="xMidYMid slice"
+      className="block h-full w-full"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="sample-sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#6ec1ee" />
+          <stop offset="1" stopColor="#e3f5fb" />
+        </linearGradient>
+      </defs>
+      <rect width="120" height="86" fill="url(#sample-sky)" />
+      <circle cx="96" cy="16" r="8" fill="#fff6d6" />
+      <ellipse cx="36" cy="22" rx="16" ry="4.5" fill="#ffffff" opacity="0.8" />
+      <rect y="44" width="120" height="18" fill="#2f9cc4" />
+      <rect y="44" width="120" height="5" fill="#57b9d8" />
+      <path d="M0 62 Q30 57 60 62 T120 62 V86 H0Z" fill="#efdcb4" />
+      <g fill="#e2574c">
+        <circle cx="50" cy="52" r="5" />
+        <rect x="45" y="57" width="10" height="17" rx="4" />
+      </g>
+      <g fill="#2d3a55">
+        <circle cx="64" cy="54" r="4.5" />
+        <rect x="59.5" y="58.5" width="9" height="15" rx="3.5" />
+      </g>
+      <g fill="#f2b33d">
+        <circle cx="76" cy="58" r="3.5" />
+        <rect x="72.5" y="61.5" width="7" height="11" rx="3" />
+      </g>
+    </svg>
+  );
+}
+
+export default function Home({ inputId }: { inputId: string }) {
+  return (
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-6 pt-5">
+      <p className="text-[17px] font-semibold">트립픽</p>
+
+      <div className="animate-rise">
+        <h1 className="mt-7 text-[30px] font-semibold leading-[38px] tracking-[-0.02em]">
+          여행 사진 300장,
+          <br />
+          보낼 것만 빠르게
+        </h1>
+        <p className="mt-3 text-[15px] leading-[22px] text-sub">
+          여러 폰의 사진을 한 번에 넣으면 겹치는 사진은 빼고, 비슷한 사진을 한
+          묶음씩 크게 보여 드려요. 마음에 드는 사진에 하트만 누르세요
+        </p>
+
+        <div className="relative mt-5 aspect-[4/3] overflow-hidden rounded-2xl bg-raised">
+          <SamplePhoto />
+          <span className="absolute left-3 top-3 rounded-md bg-ink/60 px-2 py-1 text-xs text-white">
+            비슷한 사진 4장 중 2번째
+          </span>
+          <span className="absolute bottom-3 right-3 grid size-12 place-items-center rounded-full bg-accent text-white shadow-[0_8px_24px_rgb(0_0_0/0.12)]">
+            <HeartIcon size={22} filled />
+          </span>
+        </div>
+      </div>
+
+      <ol className="mt-6 grid grid-cols-3 gap-2 text-[13px] leading-5 text-sub">
+        {["사진 넣기", "하트 누르기", "원본 받기"].map((step, index) => (
+          <li key={step} className="rounded-xl bg-raised px-3 py-3">
+            <span className="block text-xs tabular-nums text-muted">
+              {index + 1}
+            </span>
+            <span className="font-medium text-ink">{step}</span>
+          </li>
+        ))}
+      </ol>
+
+      <div className="mt-auto pt-6">
+        <label
+          htmlFor={inputId}
+          className="flex h-[52px] cursor-pointer items-center justify-center rounded-xl bg-accent text-base font-semibold text-white transition-transform duration-150 ease-soft active:scale-[0.98]"
+        >
+          사진 고르기
+        </label>
+        <p className="mt-3 flex items-center justify-center gap-2 text-xs leading-4 text-muted">
+          <LockIcon size={16} />
+          사진은 내 브라우저 밖으로 나가지 않아요
+        </p>
+        <p className="mt-1 text-center text-xs leading-4 text-muted">
+          몇 장 골랐는지 숫자만 기록해요
+        </p>
+      </div>
+    </main>
+  );
+}

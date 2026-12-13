@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Home from "@/app/ui/home";
+import { PlusIcon } from "@/app/ui/icons";
 import { MAX_PHOTOS, readPhotos, type Photo } from "@/lib/photos";
 
 type Progress = { done: number; total: number };
@@ -13,6 +15,7 @@ type Summary = {
 };
 
 const EMPTY_SUMMARY: Summary = { added: 0, duplicates: 0, unreadable: 0 };
+const INPUT_ID = "photo-input";
 
 export default function PhotoBoard() {
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -39,7 +42,7 @@ export default function PhotoBoard() {
       setNotice(
         `한 번에 ${MAX_PHOTOS.toLocaleString()}장까지 넣을 수 있어요. 지금 ${(
           photos.length + files.length
-        ).toLocaleString()}장이라서 넣지 않았어요.`,
+        ).toLocaleString()}장이라서 넣지 않았어요`,
       );
       return;
     }
@@ -64,80 +67,98 @@ export default function PhotoBoard() {
   const hasPhotos = summary.added > 0;
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 p-4 sm:p-6">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">트립픽</h1>
-        <p className="text-base">
-          여행 사진을 한 번에 넣으면 겹치는 사진은 빼고, 보낼 사진만 빠르게
-          고를 수 있어요.
-        </p>
-        <p className="text-sm text-foreground/70">
-          사진은 내 브라우저 밖으로 나가지 않아요. 몇 장을 골랐는지 숫자만
-          기록해요.
-        </p>
-      </header>
+    <>
+      <input
+        ref={inputRef}
+        id={INPUT_ID}
+        type="file"
+        accept="image/*"
+        multiple
+        className="sr-only"
+        disabled={reading}
+        onChange={(event) => handleFiles(event.target.files)}
+      />
 
-      <section className="flex flex-wrap items-center gap-3">
-        <input
-          ref={inputRef}
-          id="photo-input"
-          type="file"
-          accept="image/*"
-          multiple
-          className="sr-only"
-          disabled={reading}
-          onChange={(event) => handleFiles(event.target.files)}
-        />
-        <label
-          htmlFor="photo-input"
-          className={`rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background ${
-            reading ? "opacity-50" : "cursor-pointer"
-          }`}
-        >
-          {hasPhotos ? "사진 더 넣기" : "사진 고르기"}
-        </label>
-        {reading && (
-          <p role="status" className="text-sm">
-            {progress.done.toLocaleString()} /{" "}
-            {progress.total.toLocaleString()}장 읽는 중
+      {reading ? (
+        <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4">
+          <p role="status" className="text-center text-[15px] text-sub">
+            <span className="block text-[32px] font-semibold leading-10 tabular-nums text-ink">
+              {progress.done.toLocaleString()} /{" "}
+              {progress.total.toLocaleString()}장
+            </span>
+            사진을 읽는 중이에요
           </p>
-        )}
-      </section>
+          <div className="mt-6 h-1 overflow-hidden rounded-full bg-raised">
+            <div
+              className="h-full origin-left rounded-full bg-ink transition-transform duration-300 ease-soft"
+              style={{
+                transform: `scaleX(${progress.done / Math.max(1, progress.total)})`,
+              }}
+            />
+          </div>
+        </main>
+      ) : !hasPhotos ? (
+        <>
+          <Home inputId={INPUT_ID} />
+          {notice && <Notice text={notice} />}
+        </>
+      ) : (
+        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-6 pt-5">
+          <header className="flex items-center justify-between">
+            <p className="text-[17px] font-semibold">트립픽</p>
+            <label
+              htmlFor={INPUT_ID}
+              className="flex h-9 cursor-pointer items-center gap-1 rounded-[10px] bg-raised px-3 text-[13px] font-medium transition-colors duration-150 ease-soft active:bg-pressed"
+            >
+              <PlusIcon size={16} />
+              사진 더 넣기
+            </label>
+          </header>
 
-      {notice && (
-        <p role="alert" className="text-sm text-red-600">
-          {notice}
-        </p>
-      )}
+          <p
+            data-testid="summary"
+            className="mt-3 text-[13px] leading-5 text-sub tabular-nums"
+          >
+            {summary.added.toLocaleString()}장을 넣었어요.
+            {summary.duplicates > 0 &&
+              ` 같은 사진 ${summary.duplicates.toLocaleString()}장을 뺐어요.`}
+            {summary.unreadable > 0 &&
+              ` 열지 못한 사진 ${summary.unreadable.toLocaleString()}장`}
+          </p>
+          {notice && <Notice text={notice} />}
 
-      {hasPhotos && !reading && (
-        <p data-testid="summary" className="text-sm">
-          {summary.added.toLocaleString()}장을 넣었어요.
-          {summary.duplicates > 0 &&
-            ` 같은 사진 ${summary.duplicates.toLocaleString()}장을 뺐어요.`}
-          {summary.unreadable > 0 &&
-            ` 열지 못한 사진 ${summary.unreadable.toLocaleString()}장`}
-        </p>
+          <ul
+            data-testid="photo-grid"
+            className="mt-4 grid animate-rise grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6"
+          >
+            {photos.map((photo) => (
+              <li
+                key={photo.id}
+                className="aspect-square overflow-hidden rounded-[10px] bg-raised"
+              >
+                {/* 브라우저 안에서 만든 작은 그림이라 next/image를 쓰지 않는다. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={photo.thumbUrl}
+                  alt={photo.name}
+                  className="h-full w-full object-cover"
+                />
+              </li>
+            ))}
+          </ul>
+        </main>
       )}
+    </>
+  );
+}
 
-      {photos.length > 0 && (
-        <ul
-          data-testid="photo-grid"
-          className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:grid-cols-6"
-        >
-          {photos.map((photo) => (
-            <li key={photo.id} className="aspect-square overflow-hidden rounded">
-              {/* 브라우저 안에서 만든 작은 그림이라 next/image를 쓰지 않는다. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={photo.thumbUrl}
-                alt={photo.name}
-                className="h-full w-full object-cover"
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-    </main>
+function Notice({ text }: { text: string }) {
+  return (
+    <p
+      role="alert"
+      className="mx-auto mt-3 w-full max-w-3xl px-4 text-[13px] leading-5 text-danger"
+    >
+      {text}
+    </p>
   );
 }
