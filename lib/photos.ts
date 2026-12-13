@@ -1,6 +1,7 @@
 // 사진을 브라우저 안에서만 읽는다. 서버로 보내는 코드는 이 파일에 없다. (지킬 것 1, D2)
 
 import { readTakenTime } from "@/lib/exif";
+import { decodeHeicSmall, looksLikeHeic } from "@/lib/heic";
 
 export type Photo = {
   /** 파일 내용으로 만든 지문. 내용이 1바이트도 다르지 않으면 같은 값이 나온다. (D7) */
@@ -22,6 +23,8 @@ export type Photo = {
   colors: Float32Array;
   /** 선명한 정도. 클수록 또렷하다. (D11) */
   sharpness: number;
+  /** 브라우저가 바로 열지 못해 따로 풀어서 읽은 사진(HEIC). 크게 볼 때도 풀어서 보여 준다. (D26) */
+  decoded: boolean;
 };
 
 export type ReadResult = {
@@ -30,7 +33,7 @@ export type ReadResult = {
   duplicateCount: number;
   /** 브라우저가 열지 못해 건너뛴 장수 (D5) */
   unreadableCount: number;
-  /** 그중 아이폰 HEIC 사진 장수. 크롬 같은 브라우저는 이 형식을 열지 못한다. */
+  /** 그중 HEIC 사진 장수. 브라우저가 바로 열지 못하면 따로 풀어 읽는데, 그것도 안 된 경우다. */
   heicCount: number;
 };
 
@@ -125,9 +128,23 @@ function makeColors(image: ImageData): Float32Array {
   return colors;
 }
 
-/** 선명한 정도를 잰다. 이웃한 점과 밝기 차이가 클수록 또렷한 사진이다. */
-function measureSharpness(gray: Float32Array, width: number, height: number): number {
+/**
+ * 선명한 정도를 잰다. 이웃한 점과 밝기 차이가 클수록 또렷한 사진이다.
+ * 가로세로를 절반으로 줄인 뒤에 잰다. 그래야 사진을 줄이는 방법이 달라도 값이 비슷하게 나온다.
+ * (HEIC는 파일 안에 든 작은 그림으로 재는데, 줄이지 않고 재면 다른 사진보다 훨씬 흐리게 나온다)
+ */
+function measureSharpness(fullGray: Float32Array, fullWidth: number, fullHeight: number): number {
+  const width = fullWidth >> 1;
+  const height = fullHeight >> 1;
   if (width < 3 || height < 3) return 0;
+  const gray = new Float32Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const at = y * 2 * fullWidth + x * 2;
+      gray[y * width + x] =
+        (fullGray[at] + fullGray[at + 1] + fullGray[at + fullWidth] + fullGray[at + fullWidth + 1]) / 4;
+    }
+  }
   let sum = 0;
   let sumSquares = 0;
   let count = 0;
@@ -147,20 +164,39 @@ function measureSharpness(gray: Float32Array, width: number, height: number): nu
 
 type Looked = Pick<
   Photo,
-  "thumbUrl" | "width" | "height" | "gray" | "colors" | "sharpness"
+  "thumbUrl" | "width" | "height" | "gray" | "colors" | "sharpness" | "decoded"
 >;
 
-/** 사진을 한 번 열어 작은 그림, 닮음을 잴 재료, 선명한 정도를 함께 만든다. */
-async function lookAt(file: File): Promise<Looked> {
-  const bitmap = await createImageBitmap(file);
+type Opened = { bitmap: ImageBitmap; width: number; height: number; decoded: boolean };
+
+/**
+ * 사진을 연다. 브라우저가 바로 열지 못하는 HEIC는 따로 풀어서 작은 그림으로 받는다.
+ * width, height는 사진의 원래 크기다.
+ */
+async function open(file: File, buffer: ArrayBuffer): Promise<Opened> {
   try {
-    const { width, height } = bitmap;
+    const bitmap = await createImageBitmap(file);
+    return { bitmap, width: bitmap.width, height: bitmap.height, decoded: false };
+  } catch (error) {
+    if (!looksLikeHeic(buffer)) throw error;
+    const small = await decodeHeicSmall(buffer, THUMB_SIZE);
+    const bitmap = await createImageBitmap(small.image);
+    return { bitmap, width: small.width, height: small.height, decoded: true };
+  }
+}
+
+/** 사진을 한 번 열어 작은 그림, 닮음을 잴 재료, 선명한 정도를 함께 만든다. */
+async function lookAt(file: File, buffer: ArrayBuffer): Promise<Looked> {
+  const { bitmap, width, height, decoded } = await open(file, buffer);
+  try {
     const scale = Math.min(1, THUMB_SIZE / Math.max(width, height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("canvas를 쓸 수 없어요");
+    // 큰 사진을 줄일 때 점을 건너뛰지 않고 고르게 섞는다. 건너뛰면 실제보다 또렷하게 재진다.
+    context.imageSmoothingQuality = "high";
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
     const image = context.getImageData(0, 0, canvas.width, canvas.height);
@@ -173,7 +209,15 @@ async function lookAt(file: File): Promise<Looked> {
       canvas.toBlob(resolve, "image/jpeg", 0.8),
     );
     if (!blob) throw new Error("작은 그림을 만들지 못했어요");
-    return { thumbUrl: URL.createObjectURL(blob), width, height, gray, colors, sharpness };
+    return {
+      thumbUrl: URL.createObjectURL(blob),
+      width,
+      height,
+      gray,
+      colors,
+      sharpness,
+      decoded,
+    };
   } finally {
     bitmap.close();
   }
@@ -208,7 +252,8 @@ export async function readPhotos(
         } else {
           seen.add(id);
           const taken = readTakenTime(buffer);
-          const looked = await lookAt(file);
+          // HEIC를 풀 때 buffer를 넘겨주므로 buffer를 쓰는 일은 이 줄보다 앞에 둔다.
+          const looked = await lookAt(file, buffer);
           photos.push({
             id,
             file,

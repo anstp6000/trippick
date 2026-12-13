@@ -3,13 +3,36 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon, GridIcon, HeartIcon } from "@/app/ui/icons";
 import { formatShortDay, formatTime } from "@/lib/format";
-import { getFullUrl } from "@/lib/full-url";
+import { getFullUrl, loadFullUrl } from "@/lib/full-url";
 import { isBlurry, type Group } from "@/lib/groups";
+import type { Photo } from "@/lib/photos";
 
 const ZOOM = 2.5;
 
 type Origin = { x: number; y: number };
 type Drag = { x: number; y: number; origin: Origin | null; moved: boolean };
+
+/**
+ * 크게 볼 그림 주소. HEIC처럼 따로 풀어야 하는 사진은 푸는 동안 작은 그림을 먼저 보여 준다.
+ */
+function useFullUrl(photo: Photo): string {
+  const [, setLoaded] = useState(0);
+  const ready = getFullUrl(photo);
+  useEffect(() => {
+    if (ready) return;
+    let alive = true;
+    loadFullUrl(photo).then(
+      () => {
+        if (alive) setLoaded((count) => count + 1);
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [photo, ready]);
+  return ready ?? photo.thumbUrl;
+}
 
 function clamp(value: number): number {
   return Math.min(100, Math.max(0, value));
@@ -38,6 +61,7 @@ export default function Focus({
 }) {
   const group = groups[groupIndex];
   const photo = group.photos[photoIndex];
+  const fullUrl = useFullUrl(photo);
   const count = group.photos.length;
 
   // 확대한 자리는 같은 묶음 안에서만 이어진다.
@@ -193,7 +217,7 @@ export default function Focus({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             key={photo.id}
-            src={getFullUrl(photo)}
+            src={fullUrl}
             alt={photo.name}
             draggable={false}
             decoding="async"
