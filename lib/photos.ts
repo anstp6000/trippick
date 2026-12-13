@@ -1,5 +1,7 @@
 // 사진을 브라우저 안에서만 읽는다. 서버로 보내는 코드는 이 파일에 없다. (지킬 것 1, D2)
 
+import { readTakenTime } from "@/lib/exif";
+
 export type Photo = {
   /** 파일 내용으로 만든 지문. 내용이 1바이트도 다르지 않으면 같은 값이 나온다. (D7) */
   id: string;
@@ -10,6 +12,10 @@ export type Photo = {
   thumbUrl: string;
   width: number;
   height: number;
+  /** 찍은 시각 (D9) */
+  takenAt: number;
+  /** 사진에 찍은 시각 기록이 없어서 파일이 바뀐 시각을 대신 썼으면 true */
+  timeEstimated: boolean;
 };
 
 export type ReadResult = {
@@ -25,12 +31,18 @@ export const MAX_PHOTOS = 1000;
 
 const THUMB_SIZE = 320;
 
-async function fingerprint(file: File): Promise<string> {
-  const buffer = await file.arrayBuffer();
+async function fingerprint(buffer: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", buffer);
   return Array.from(new Uint8Array(digest), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
+}
+
+/** 찍은 시간 순으로 놓는다. 시각이 같으면 파일 이름 순. */
+export function sortByTime(photos: Photo[]): Photo[] {
+  return [...photos].sort(
+    (a, b) => a.takenAt - b.takenAt || a.name.localeCompare(b.name),
+  );
 }
 
 async function makeThumb(
@@ -73,13 +85,22 @@ export async function readPhotos(
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index];
     try {
-      const id = await fingerprint(file);
+      const buffer = await file.arrayBuffer();
+      const id = await fingerprint(buffer);
       if (seen.has(id)) {
         duplicateCount += 1;
       } else {
         const thumb = await makeThumb(file);
+        const taken = readTakenTime(buffer);
         seen.add(id);
-        photos.push({ id, file, name: file.name, ...thumb });
+        photos.push({
+          id,
+          file,
+          name: file.name,
+          ...thumb,
+          takenAt: taken ?? file.lastModified,
+          timeEstimated: taken === null,
+        });
       }
     } catch {
       unreadableCount += 1;

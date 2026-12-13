@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Home from "@/app/ui/home";
 import { PlusIcon } from "@/app/ui/icons";
-import { MAX_PHOTOS, readPhotos, type Photo } from "@/lib/photos";
+import Overview from "@/app/ui/overview";
+import { MAX_PHOTOS, readPhotos, sortByTime, type Photo } from "@/lib/photos";
 
 type Progress = { done: number; total: number };
 
@@ -54,7 +55,7 @@ export default function PhotoBoard() {
       setProgress({ done, total }),
     );
     thumbUrls.current.push(...result.photos.map((photo) => photo.thumbUrl));
-    setPhotos((current) => [...current, ...result.photos]);
+    setPhotos((current) => sortByTime([...current, ...result.photos]));
     setSummary((current) => ({
       added: current.added + files.length,
       duplicates: current.duplicates + result.duplicateCount,
@@ -127,25 +128,7 @@ export default function PhotoBoard() {
           </p>
           {notice && <Notice text={notice} />}
 
-          <ul
-            data-testid="photo-grid"
-            className="mt-4 grid animate-rise grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6"
-          >
-            {photos.map((photo) => (
-              <li
-                key={photo.id}
-                className="aspect-square overflow-hidden rounded-[10px] bg-raised"
-              >
-                {/* 브라우저 안에서 만든 작은 그림이라 next/image를 쓰지 않는다. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={photo.thumbUrl}
-                  alt={photo.name}
-                  className="h-full w-full object-cover"
-                />
-              </li>
-            ))}
-          </ul>
+          <Overview photos={photos} />
         </main>
       )}
     </>
