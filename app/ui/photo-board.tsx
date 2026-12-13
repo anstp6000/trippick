@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Dock from "@/app/ui/dock";
 import Focus from "@/app/ui/focus";
 import Home from "@/app/ui/home";
 import { PlusIcon } from "@/app/ui/icons";
 import Overview from "@/app/ui/overview";
+import Review from "@/app/ui/review";
 import { buildGroups } from "@/lib/groups";
 import { MAX_PHOTOS, readPhotos, sortByTime, type Photo } from "@/lib/photos";
 
@@ -29,6 +31,9 @@ export default function PhotoBoard() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [spot, setSpot] = useState<Spot>(null);
+  /** 고른 사진의 지문. 고른 순서대로 쌓인다. */
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [reviewing, setReviewing] = useState(false);
   const groups = useMemo(() => buildGroups(photos), [photos]);
   const inputRef = useRef<HTMLInputElement>(null);
   const thumbUrls = useRef<string[]>([]);
@@ -85,6 +90,26 @@ export default function PhotoBoard() {
       ? groups[focusGroup].photos.findIndex((photo) => photo.id === spot.photoId)
       : -1;
 
+  const pickedSet = useMemo(() => new Set(pickedIds), [pickedIds]);
+  const pickedPhotos = useMemo(() => {
+    const byId = new Map(photos.map((photo) => [photo.id, photo]));
+    return pickedIds.flatMap((id) => byId.get(id) ?? []);
+  }, [photos, pickedIds]);
+
+  function togglePick(photoId: string) {
+    setPickedIds((current) =>
+      current.includes(photoId)
+        ? current.filter((id) => id !== photoId)
+        : [...current, photoId],
+    );
+  }
+
+  function showPhoto(photoId: string) {
+    setSpot({ groupId: "", photoId });
+    setReviewing(false);
+    window.scrollTo({ top: 0 });
+  }
+
   function moveTo(groupIndex: number, photoIndex: number) {
     const group = groups[groupIndex];
     setSpot({ groupId: group.id, photoId: group.photos[photoIndex].id });
@@ -132,6 +157,8 @@ export default function PhotoBoard() {
           groups={groups}
           groupIndex={focusGroup}
           photoIndex={focusPhoto}
+          picked={pickedSet}
+          onToggle={togglePick}
           onMove={moveTo}
           onClose={() => setSpot(null)}
         />
@@ -183,8 +210,25 @@ export default function PhotoBoard() {
             </button>
           )}
 
-          <Overview groups={groups} onOpen={(index) => moveTo(index, 0)} />
+          <Overview
+            groups={groups}
+            picked={pickedSet}
+            onToggle={togglePick}
+            onOpen={(index) => moveTo(index, 0)}
+          />
         </main>
+      )}
+
+      {hasPhotos && !reading && (
+        <Dock picked={pickedPhotos} onOpen={() => setReviewing(true)} />
+      )}
+      {reviewing && (
+        <Review
+          picked={pickedPhotos}
+          onRemove={togglePick}
+          onShow={showPhoto}
+          onClose={() => setReviewing(false)}
+        />
       )}
     </>
   );

@@ -1,3 +1,4 @@
+import { HeartIcon } from "@/app/ui/icons";
 import { dayKey, formatDay, formatTime } from "@/lib/format";
 import type { Group } from "@/lib/groups";
 
@@ -20,9 +21,13 @@ function splitByDay(groups: Group[]): Section[] {
 /** 묶음을 날짜별, 시간 순으로 한눈에 보여 준다. 묶음을 누르면 크게 보기로 들어간다. */
 export default function Overview({
   groups,
+  picked,
+  onToggle,
   onOpen,
 }: {
   groups: Group[];
+  picked: ReadonlySet<string>;
+  onToggle: (photoId: string) => void;
   onOpen: (groupIndex: number) => void;
 }) {
   return (
@@ -36,15 +41,24 @@ export default function Overview({
             {section.items.map(({ group, index }) => {
               const lead = group.photos[0];
               const count = group.photos.length;
+              const pickedHere = group.photos.filter((photo) => picked.has(photo.id)).length;
               return (
-                <li key={group.id} data-testid="group-tile" data-count={count}>
+                <li
+                  key={group.id}
+                  data-testid="group-tile"
+                  data-count={count}
+                  data-picked={pickedHere}
+                  className="relative"
+                >
                   <button
                     type="button"
                     onClick={() => onOpen(index)}
                     aria-label={
                       count > 1 ? `비슷한 사진 ${count}장 크게 보기` : "사진 크게 보기"
                     }
-                    className={`relative block aspect-square w-full overflow-hidden rounded-[10px] bg-raised transition-transform duration-150 ease-soft active:scale-[0.97] ${
+                    className={`relative block aspect-square w-full overflow-hidden rounded-[10px] bg-raised outline-2 outline-offset-2 transition-[transform,outline-color] duration-150 ease-soft active:scale-[0.97] ${
+                      pickedHere > 0 ? "outline outline-accent" : "outline outline-transparent"
+                    } ${
                       count > 1
                         ? "shadow-[3px_3px_0_0_var(--color-pressed),6px_6px_0_0_var(--color-raised)]"
                         : ""
@@ -68,6 +82,26 @@ export default function Overview({
                       </span>
                     )}
                   </button>
+                  {count === 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => onToggle(lead.id)}
+                      aria-pressed={pickedHere > 0}
+                      aria-label={pickedHere > 0 ? "고른 사진에서 빼기" : "이 사진 고르기"}
+                      className={`absolute right-1 top-1 grid size-8 place-items-center rounded-full transition-[transform,background-color,color] duration-150 ease-soft active:scale-90 ${
+                        pickedHere > 0 ? "bg-accent text-white" : "bg-white/90 text-ink"
+                      }`}
+                    >
+                      <HeartIcon size={16} filled={pickedHere > 0} />
+                    </button>
+                  ) : (
+                    pickedHere > 0 && (
+                      <span className="pointer-events-none absolute right-1 top-1 flex h-6 items-center gap-1 rounded-full bg-accent px-2 text-xs tabular-nums text-white">
+                        <HeartIcon size={12} filled />
+                        {pickedHere}
+                      </span>
+                    )
+                  )}
                   <p className="mt-2 h-4 text-xs leading-4 tabular-nums text-muted">
                     {group.timeUnknown ? "" : formatTime(group.takenAt)}
                   </p>

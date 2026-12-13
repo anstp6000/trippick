@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { GridIcon } from "@/app/ui/icons";
+import { CheckIcon, GridIcon, HeartIcon } from "@/app/ui/icons";
 import { formatShortDay, formatTime } from "@/lib/format";
 import { getFullUrl } from "@/lib/full-url";
 import { isBlurry, type Group } from "@/lib/groups";
@@ -20,12 +20,16 @@ export default function Focus({
   groups,
   groupIndex,
   photoIndex,
+  picked,
+  onToggle,
   onMove,
   onClose,
 }: {
   groups: Group[];
   groupIndex: number;
   photoIndex: number;
+  picked: ReadonlySet<string>;
+  onToggle: (photoId: string) => void;
   onMove: (groupIndex: number, photoIndex: number) => void;
   onClose: () => void;
 }) {
@@ -54,7 +58,11 @@ export default function Focus({
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key === "ArrowRight") step(1);
+      if (event.key === " " || event.key === "Enter") {
+        // 버튼 위에서 누른 것은 그 버튼이 처리한다.
+        if ((event.target as HTMLElement).closest("button")) return;
+        onToggle(photo.id);
+      } else if (event.key === "ArrowRight") step(1);
       else if (event.key === "ArrowLeft") step(-1);
       else if (event.key === "Escape") {
         if (zoom) setZoomState(null);
@@ -119,6 +127,7 @@ export default function Focus({
     }
   }
 
+  const isPicked = picked.has(photo.id);
   const when = group.timeUnknown
     ? "찍은 시각 모름"
     : `${formatShortDay(group.takenAt)} ${formatTime(photo.timeEstimated ? group.takenAt : photo.takenAt)}`;
@@ -188,6 +197,26 @@ export default function Focus({
             className="h-full w-full animate-swap object-contain"
           />
         </div>
+        {isPicked && (
+          <span
+            key={`burst-${photo.id}`}
+            className="pointer-events-none absolute inset-0 grid animate-burst place-items-center text-white drop-shadow-[0_2px_8px_rgb(0_0_0/0.3)]"
+          >
+            <HeartIcon size={96} filled />
+          </span>
+        )}
+        <button
+          type="button"
+          data-testid="heart"
+          aria-pressed={isPicked}
+          aria-label={isPicked ? "고른 사진에서 빼기" : "이 사진 고르기"}
+          onClick={() => onToggle(photo.id)}
+          className={`absolute bottom-3 right-3 grid size-12 place-items-center rounded-full shadow-[0_1px_2px_rgb(0_0_0/0.05),0_8px_24px_rgb(0_0_0/0.12)] transition-[transform,background-color,color] duration-150 ease-soft active:scale-90 ${
+            isPicked ? "bg-accent text-white" : "bg-white text-ink"
+          }`}
+        >
+          <HeartIcon size={22} filled={isPicked} />
+        </button>
         {isBlurry(group, photo) && (
           <span
             data-testid="blurry-tag"
@@ -218,6 +247,13 @@ export default function Focus({
               draggable={false}
               className="h-full w-full object-cover"
             />
+            <span
+              className={`absolute right-1 top-1 grid size-4 place-items-center rounded-full bg-accent text-white transition-transform duration-150 ease-soft ${
+                picked.has(item.id) ? "scale-100" : "scale-0"
+              }`}
+            >
+              <CheckIcon size={10} />
+            </span>
           </button>
         ))}
       </div>
