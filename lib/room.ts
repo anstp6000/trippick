@@ -275,6 +275,50 @@ export function splitForZip(photos: RoomPhoto[]): RoomPhoto[][] {
 }
 
 /**
+ * 방의 사진을 원래 파일 그대로 가져온다. 가져오지 못한 자리는 null이다.
+ * 한 장을 가져올 때마다 onOne을 부른다.
+ */
+async function fetchFiles(
+  roomId: string,
+  photos: RoomPhoto[],
+  onOne: () => void,
+): Promise<(File | null)[]> {
+  const urls = new Map<string, string>();
+  for (let start = 0; start < photos.length; start += 100) {
+    const signed = await call({
+      action: "sign-download",
+      roomId,
+      shas: photos.slice(start, start + 100).map((photo) => photo.sha),
+    });
+    for (const each of signed.urls as { sha: string; url: string }[]) urls.set(each.sha, each.url);
+  }
+
+  const files: (File | null)[] = photos.map(() => null);
+  await inParallel(
+    photos.map((photo, position) => ({ photo, position })),
+    async ({ photo, position }) => {
+      const url = urls.get(photo.sha);
+      for (let attempt = 0; url && attempt < 2 && !files[position]; attempt += 1) {
+        try {
+          const response = await fetch(url);
+          if (!response.ok) continue;
+          const blob = await response.blob();
+          if (blob.size !== photo.size) continue;
+          files[position] = new File([blob], photo.name, {
+            type: blob.type,
+            lastModified: photo.takenAt ? Date.parse(photo.takenAt) : Date.now(),
+          });
+        } catch {
+          // 한 번 더 해 본다.
+        }
+      }
+      onOne();
+    },
+  );
+  return files;
+}
+
+/**
  * 방의 사진을 원래 파일 그대로 zip으로 받는다. 크면 zip 여러 개로 나눠 차례로 받는다.
  * 받지 못한 장수를 돌려준다.
  */
@@ -289,43 +333,12 @@ export async function downloadFromRoom(
   onProgress(0, photos.length);
 
   for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index];
-    const urls = new Map<string, string>();
-    for (let start = 0; start < part.length; start += 100) {
-      const signed = await call({
-        action: "sign-download",
-        roomId,
-        shas: part.slice(start, start + 100).map((photo) => photo.sha),
-      });
-      for (const each of signed.urls as { sha: string; url: string }[]) urls.set(each.sha, each.url);
-    }
-
-    const files: (File | null)[] = part.map(() => null);
-    await inParallel(
-      part.map((photo, position) => ({ photo, position })),
-      async ({ photo, position }) => {
-        const url = urls.get(photo.sha);
-        for (let attempt = 0; url && attempt < 2 && !files[position]; attempt += 1) {
-          try {
-            const response = await fetch(url);
-            if (!response.ok) continue;
-            const blob = await response.blob();
-            if (blob.size !== photo.size) continue;
-            files[position] = new File([blob], photo.name, {
-              type: blob.type,
-              lastModified: photo.takenAt ? Date.parse(photo.takenAt) : Date.now(),
-            });
-          } catch {
-            // 한 번 더 해 본다.
-          }
-        }
-        if (!files[position]) missed += 1;
-        done += 1;
-        onProgress(done, photos.length);
-      },
-    );
-
+    const files = await fetchFiles(roomId, parts[index], () => {
+      done += 1;
+      onProgress(done, photos.length);
+    });
     const got = files.filter((file): file is File => file !== null);
+    missed += files.length - got.length;
     if (got.length === 0) continue;
     const zip = await makeZip(got);
     const order = parts.length > 1 ? `_${index + 1}` : "";
@@ -334,4 +347,23 @@ export async function downloadFromRoom(
     if (index < parts.length - 1) await new Promise((resolve) => window.setTimeout(resolve, 1500));
   }
   return missed;
+}
+
+/**
+ * 방의 사진을 저장하지 않고 이 브라우저로 가져온다. 가져온 사진은 바로 묶어서 고르는 화면에 넣는다.
+ * 한 장이라도 못 가져오면 missed에 그 장수가 들어간다.
+ */
+export async function takeFromRoom(
+  roomId: string,
+  photos: RoomPhoto[],
+  onProgress: (done: number, total: number) => void,
+): Promise<{ files: File[]; missed: number }> {
+  let done = 0;
+  onProgress(0, photos.length);
+  const files = await fetchFiles(roomId, photos, () => {
+    done += 1;
+    onProgress(done, photos.length);
+  });
+  const got = files.filter((file): file is File => file !== null);
+  return { files: got, missed: files.length - got.length };
 }

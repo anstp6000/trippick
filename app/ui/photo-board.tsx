@@ -7,6 +7,7 @@ import Home from "@/app/ui/home";
 import { DownloadIcon, PlusIcon, ShareIcon } from "@/app/ui/icons";
 import Overview from "@/app/ui/overview";
 import Review from "@/app/ui/review";
+import Room from "@/app/ui/room";
 import { buildGroups } from "@/lib/groups";
 import {
   kakaoExternalUrl,
@@ -25,6 +26,7 @@ import {
   writePicks,
 } from "@/lib/picks-store";
 import { recordDownload } from "@/lib/record";
+import { leaveRoom, readRoomId, readRoomIdOnServer, subscribeRoom } from "@/lib/room";
 import { makeZip, ZipTooLargeError } from "@/lib/zip";
 
 type Progress = { done: number; total: number };
@@ -85,6 +87,8 @@ export default function PhotoBoard() {
   const inputRef = useRef<HTMLInputElement>(null);
   const filesInputRef = useRef<HTMLInputElement>(null);
   const android = useSyncExternalStore(subscribeNothing, readAndroid, readAndroidOnServer);
+  /** 주소에 방 번호가 있으면 같이 모으는 방을 보여 준다. 넣어 둔 사진은 그대로 남는다. (D29) */
+  const roomId = useSyncExternalStore(subscribeRoom, readRoomId, readRoomIdOnServer);
   const thumbUrls = useRef<string[]>([]);
   const inApp = useSyncExternalStore(subscribeNothing, readInApp, readInAppOnServer);
   /** 컴퓨터에서 사진 파일을 창 위로 끌고 있는 중인지 */
@@ -306,7 +310,7 @@ export default function PhotoBoard() {
       return Array.from(event.dataTransfer?.types ?? []).includes("Files");
     }
     function onEnter(event: DragEvent) {
-      if (!hasFiles(event)) return;
+      if (!hasFiles(event) || roomId) return;
       dragDepth.current += 1;
       setDragging(true);
     }
@@ -323,6 +327,7 @@ export default function PhotoBoard() {
       event.preventDefault();
       dragDepth.current = 0;
       setDragging(false);
+      if (roomId) return;
       void handleFiles(Array.from(event.dataTransfer?.files ?? []));
     }
     window.addEventListener("dragenter", onEnter);
@@ -336,6 +341,12 @@ export default function PhotoBoard() {
       window.removeEventListener("drop", onDrop);
     };
   });
+
+  /** 방에 모인 사진을 가져와서 바로 묶어 고른다. 방 화면을 닫고 사진을 넣는다. */
+  function pickFromRoom(files: File[]) {
+    leaveRoom();
+    void handleFiles(files);
+  }
 
   function showPhoto(photoId: string) {
     setSpot({ groupId: "", photoId });
@@ -376,7 +387,9 @@ export default function PhotoBoard() {
         />
       )}
 
-      {reading ? (
+      {roomId ? (
+        <Room key={roomId} roomId={roomId} onPick={pickFromRoom} />
+      ) : reading ? (
         <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4">
           <p role="status" className="text-center text-[15px] text-sub">
             <span className="block text-[32px] font-semibold leading-10 tabular-nums text-ink">
@@ -513,7 +526,7 @@ export default function PhotoBoard() {
           </p>
         </div>
       )}
-      {hasPhotos && !reading && (
+      {hasPhotos && !reading && !roomId && (
         <Dock picked={pickedPhotos} onOpen={() => setReviewing(true)} />
       )}
       {reviewing && (

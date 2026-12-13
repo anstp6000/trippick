@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { DownloadIcon, LockIcon, PlusIcon, ShareIcon } from "@/app/ui/icons";
+import { DownloadIcon, HeartIcon, LockIcon, PlusIcon, ShareIcon } from "@/app/ui/icons";
 import { formatShortDay } from "@/lib/format";
 import { readAndroid, readAndroidOnServer, subscribeNothing } from "@/lib/in-app";
 import {
@@ -11,6 +11,7 @@ import {
   roomLink,
   RoomGoneError,
   splitForZip,
+  takeFromRoom,
   uploadToRoom,
   type RoomInfo,
 } from "@/lib/room";
@@ -20,7 +21,7 @@ const FILES_INPUT_ID = "room-files-input";
 /** 방 정보를 다시 읽는 간격. 다른 사람이 올린 사진 수가 따라온다. */
 const REFRESH_MS = 20_000;
 
-type Progress = { kind: "up" | "down"; done: number; total: number };
+type Progress = { kind: "up" | "down" | "take"; done: number; total: number };
 
 function formatSize(bytes: number): string {
   const mb = bytes / (1024 * 1024);
@@ -28,7 +29,14 @@ function formatSize(bytes: number): string {
 }
 
 /** 같이 간 사람들이 사진을 올리고, 모인 사진을 한꺼번에 받는 화면 (D29) */
-export default function Room({ roomId }: { roomId: string }) {
+export default function Room({
+  roomId,
+  onPick,
+}: {
+  roomId: string;
+  /** 방에 모인 사진을 가져와서 바로 고르러 갈 때 */
+  onPick: (files: File[]) => void;
+}) {
   const [info, setInfo] = useState<RoomInfo | null>(null);
   const [gone, setGone] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -148,6 +156,28 @@ export default function Room({ roomId }: { roomId: string }) {
     }
   }
 
+  // 고를 때는 내가 올린 사진도 같이 봐야 해서 방의 사진을 모두 가져온다.
+  async function pick() {
+    if (photos.length === 0 || busy) return;
+    setNotes([]);
+    setProgress({ kind: "take", done: 0, total: photos.length });
+    try {
+      const taken = await takeFromRoom(roomId, photos, (done, total) =>
+        setProgress({ kind: "take", done, total }),
+      );
+      if (taken.missed > 0) {
+        setNotes([`${taken.missed.toLocaleString()}장을 가져오지 못했어요. 다시 눌러 주세요`]);
+        return;
+      }
+      onPick(taken.files);
+    } catch (error) {
+      if (error instanceof RoomGoneError) setGone(true);
+      else setNotes(["가져오다가 멈췄어요. 인터넷을 확인하고 다시 눌러 주세요"]);
+    } finally {
+      setProgress(null);
+    }
+  }
+
   async function share() {
     const url = roomLink(roomId);
     if (window.matchMedia("(pointer: coarse)").matches && typeof navigator.share === "function") {
@@ -250,7 +280,11 @@ export default function Room({ roomId }: { roomId: string }) {
             <span className="block text-[26px] font-semibold leading-9 tabular-nums text-ink">
               {progress.done.toLocaleString()} / {progress.total.toLocaleString()}장
             </span>
-            {progress.kind === "up" ? "사진을 올리는 중이에요" : "사진을 받는 중이에요"}
+            {progress.kind === "up"
+              ? "사진을 올리는 중이에요"
+              : progress.kind === "down"
+                ? "사진을 받는 중이에요"
+                : "고를 사진을 가져오는 중이에요"}
           </p>
           <div className="mt-4 h-1 overflow-hidden rounded-full bg-raised">
             <div
@@ -326,6 +360,15 @@ export default function Room({ roomId }: { roomId: string }) {
                     ? `${formatSize(wantedBytes)}, zip ${zipCount}개로 나눠서 받아요`
                     : `${formatSize(wantedBytes)}, zip 한 파일로 받아요`}
               </p>
+              <button
+                type="button"
+                data-testid="room-pick"
+                onClick={pick}
+                className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-raised text-[15px] font-medium transition-colors duration-150 ease-soft active:bg-pressed"
+              >
+                <HeartIcon size={18} />
+                모인 사진 {photos.length.toLocaleString()}장 바로 고르기
+              </button>
             </div>
           )}
         </>
