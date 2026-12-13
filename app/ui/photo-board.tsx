@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Focus from "@/app/ui/focus";
 import Home from "@/app/ui/home";
 import { PlusIcon } from "@/app/ui/icons";
 import Overview from "@/app/ui/overview";
+import { buildGroups } from "@/lib/groups";
 import { MAX_PHOTOS, readPhotos, sortByTime, type Photo } from "@/lib/photos";
 
 type Progress = { done: number; total: number };
@@ -15,6 +17,9 @@ type Summary = {
   unreadable: number;
 };
 
+/** 지금 크게 보고 있는 자리. null이면 전체 화면. */
+type Spot = { groupId: string; photoId: string } | null;
+
 const EMPTY_SUMMARY: Summary = { added: 0, duplicates: 0, unreadable: 0 };
 const INPUT_ID = "photo-input";
 
@@ -23,6 +28,8 @@ export default function PhotoBoard() {
   const [summary, setSummary] = useState<Summary>(EMPTY_SUMMARY);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [spot, setSpot] = useState<Spot>(null);
+  const groups = useMemo(() => buildGroups(photos), [photos]);
   const inputRef = useRef<HTMLInputElement>(null);
   const thumbUrls = useRef<string[]>([]);
 
@@ -66,6 +73,23 @@ export default function PhotoBoard() {
 
   const reading = progress !== null;
   const hasPhotos = summary.added > 0;
+  const similarGroups = groups.filter((group) => group.photos.length > 1).length;
+  const unknownTime = photos.filter((photo) => photo.timeEstimated).length;
+
+  // 사진을 더 넣으면 묶음이 달라질 수 있어서 자리를 번호가 아니라 사진으로 기억한다.
+  const focusGroup = spot
+    ? groups.findIndex((group) => group.photos.some((photo) => photo.id === spot.photoId))
+    : -1;
+  const focusPhoto =
+    spot && focusGroup >= 0
+      ? groups[focusGroup].photos.findIndex((photo) => photo.id === spot.photoId)
+      : -1;
+
+  function moveTo(groupIndex: number, photoIndex: number) {
+    const group = groups[groupIndex];
+    setSpot({ groupId: group.id, photoId: group.photos[photoIndex].id });
+    window.scrollTo({ top: 0 });
+  }
 
   return (
     <>
@@ -103,6 +127,14 @@ export default function PhotoBoard() {
           <Home inputId={INPUT_ID} />
           {notice && <Notice text={notice} />}
         </>
+      ) : focusGroup >= 0 ? (
+        <Focus
+          groups={groups}
+          groupIndex={focusGroup}
+          photoIndex={focusPhoto}
+          onMove={moveTo}
+          onClose={() => setSpot(null)}
+        />
       ) : (
         <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-6 pt-5">
           <header className="flex items-center justify-between">
@@ -122,13 +154,36 @@ export default function PhotoBoard() {
           >
             {summary.added.toLocaleString()}장을 넣었어요.
             {summary.duplicates > 0 &&
-              ` 같은 사진 ${summary.duplicates.toLocaleString()}장을 뺐어요.`}
+              ` 같은 사진 ${summary.duplicates.toLocaleString()}장은 한 장으로 모았어요.`}
             {summary.unreadable > 0 &&
               ` 열지 못한 사진 ${summary.unreadable.toLocaleString()}장`}
           </p>
+          <p
+            data-testid="group-summary"
+            className="mt-1 text-[13px] leading-5 text-sub tabular-nums"
+          >
+            사진 {photos.length.toLocaleString()}장, 비슷한 사진 묶음{" "}
+            {similarGroups.toLocaleString()}개
+          </p>
+          {unknownTime > 0 && (
+            <p className="mt-1 text-xs leading-4 text-muted tabular-nums">
+              찍은 시각이 없는 사진 {unknownTime.toLocaleString()}장은 닮은 사진 옆에
+              붙이거나 맨 아래에 모았어요. 카톡에서 원본으로 받으면 시간 순이 맞아요
+            </p>
+          )}
           {notice && <Notice text={notice} />}
 
-          <Overview photos={photos} />
+          {groups.length > 0 && (
+            <button
+              type="button"
+              onClick={() => moveTo(0, 0)}
+              className="mt-4 h-11 rounded-xl bg-ink text-sm font-medium text-white transition-transform duration-150 ease-soft active:scale-[0.98]"
+            >
+              처음부터 한 묶음씩 크게 보기
+            </button>
+          )}
+
+          <Overview groups={groups} onOpen={(index) => moveTo(index, 0)} />
         </main>
       )}
     </>

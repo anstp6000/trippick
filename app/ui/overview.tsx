@@ -1,50 +1,79 @@
 import { dayKey, formatDay, formatTime } from "@/lib/format";
-import type { Photo } from "@/lib/photos";
+import type { Group } from "@/lib/groups";
 
-type DaySection = { key: string; label: string; photos: Photo[] };
+type Section = { key: string; label: string; items: { group: Group; index: number }[] };
 
-function splitByDay(photos: Photo[]): DaySection[] {
-  const sections: DaySection[] = [];
-  for (const photo of photos) {
-    const key = dayKey(photo.takenAt);
+function splitByDay(groups: Group[]): Section[] {
+  const sections: Section[] = [];
+  groups.forEach((group, index) => {
+    const key = group.timeUnknown ? "unknown" : dayKey(group.takenAt);
+    const label = group.timeUnknown
+      ? "찍은 시각을 모르는 사진"
+      : formatDay(group.takenAt);
     const last = sections[sections.length - 1];
-    if (last && last.key === key) last.photos.push(photo);
-    else sections.push({ key, label: formatDay(photo.takenAt), photos: [photo] });
-  }
+    if (last && last.key === key) last.items.push({ group, index });
+    else sections.push({ key, label, items: [{ group, index }] });
+  });
   return sections;
 }
 
-/** 찍은 시간 순으로 놓인 사진을 날짜별로 보여 준다. photos는 이미 시간 순이어야 한다. */
-export default function Overview({ photos }: { photos: Photo[] }) {
+/** 묶음을 날짜별, 시간 순으로 한눈에 보여 준다. 묶음을 누르면 크게 보기로 들어간다. */
+export default function Overview({
+  groups,
+  onOpen,
+}: {
+  groups: Group[];
+  onOpen: (groupIndex: number) => void;
+}) {
   return (
     <div data-testid="photo-grid" className="animate-rise">
-      {splitByDay(photos).map((section) => (
+      {splitByDay(groups).map((section) => (
         <section key={section.key} className="mt-6 first:mt-4">
           <h2 className="text-[15px] font-semibold leading-[22px]">
             {section.label}
           </h2>
-          <ul className="mt-2 grid grid-cols-3 gap-x-2 gap-y-3 sm:grid-cols-4 md:grid-cols-6">
-            {section.photos.map((photo) => (
-              <li key={photo.id}>
-                <div className="relative aspect-square overflow-hidden rounded-[10px] bg-raised">
-                  {/* 브라우저 안에서 만든 작은 그림이라 next/image를 쓰지 않는다. */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={photo.thumbUrl}
-                    alt={photo.name}
-                    className="h-full w-full object-cover"
-                  />
-                  {photo.timeEstimated && (
-                    <span className="absolute bottom-1 left-1 rounded bg-ink/60 px-1 text-[11px] leading-4 text-white">
-                      시각 추정
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-xs leading-4 tabular-nums text-muted">
-                  {formatTime(photo.takenAt)}
-                </p>
-              </li>
-            ))}
+          <ul className="mt-2 grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 md:grid-cols-6">
+            {section.items.map(({ group, index }) => {
+              const lead = group.photos[0];
+              const count = group.photos.length;
+              return (
+                <li key={group.id} data-testid="group-tile" data-count={count}>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(index)}
+                    aria-label={
+                      count > 1 ? `비슷한 사진 ${count}장 크게 보기` : "사진 크게 보기"
+                    }
+                    className={`relative block aspect-square w-full overflow-hidden rounded-[10px] bg-raised transition-transform duration-150 ease-soft active:scale-[0.97] ${
+                      count > 1
+                        ? "shadow-[3px_3px_0_0_var(--color-pressed),6px_6px_0_0_var(--color-raised)]"
+                        : ""
+                    }`}
+                  >
+                    {/* 브라우저 안에서 만든 작은 그림이라 next/image를 쓰지 않는다. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={lead.thumbUrl}
+                      alt={lead.name}
+                      className="h-full w-full object-cover"
+                    />
+                    {count > 1 && (
+                      <span className="absolute bottom-1 right-1 rounded bg-ink/60 px-1 text-[11px] leading-4 tabular-nums text-white">
+                        {count}장
+                      </span>
+                    )}
+                    {!group.timeUnknown && lead.timeEstimated && count === 1 && (
+                      <span className="absolute bottom-1 left-1 rounded bg-ink/60 px-1 text-[11px] leading-4 text-white">
+                        시각 추정
+                      </span>
+                    )}
+                  </button>
+                  <p className="mt-2 h-4 text-xs leading-4 tabular-nums text-muted">
+                    {group.timeUnknown ? "" : formatTime(group.takenAt)}
+                  </p>
+                </li>
+              );
+            })}
           </ul>
         </section>
       ))}
