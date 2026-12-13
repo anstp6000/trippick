@@ -24,6 +24,7 @@ export default function Focus({
   onToggle,
   onMove,
   onClose,
+  onDone,
 }: {
   groups: Group[];
   groupIndex: number;
@@ -32,6 +33,8 @@ export default function Focus({
   onToggle: (photoId: string) => void;
   onMove: (groupIndex: number, photoIndex: number) => void;
   onClose: () => void;
+  /** 마지막 묶음까지 다 봤을 때 */
+  onDone: () => void;
 }) {
   const group = groups[groupIndex];
   const photo = group.photos[photoIndex];
@@ -260,6 +263,9 @@ export default function Focus({
 
       <p className="mt-2 h-4 px-4 text-xs leading-4 text-muted">
         {count > 1 ? "사진을 누르면 확대돼요. 넘겨도 같은 자리를 보여 줘요" : ""}
+        <span className="hidden pointer-fine:inline">
+          {count > 1 ? ". " : ""}키보드 좌우 화살표로 넘기고 스페이스로 골라요
+        </span>
       </p>
 
       <div className="mt-3 flex gap-2 px-4">
@@ -271,14 +277,24 @@ export default function Focus({
         >
           이전
         </button>
-        <button
-          type="button"
-          onClick={() => jump(1)}
-          disabled={groupIndex === groups.length - 1}
-          className="h-11 flex-1 rounded-xl bg-raised text-sm font-medium transition-[background-color,transform] duration-150 ease-soft active:scale-[0.98] active:bg-pressed disabled:opacity-40"
-        >
-          다음
-        </button>
+        {groupIndex === groups.length - 1 ? (
+          <button
+            type="button"
+            data-testid="focus-done"
+            onClick={onDone}
+            className="h-11 flex-1 rounded-xl bg-ink text-sm font-medium text-white transition-transform duration-150 ease-soft active:scale-[0.98]"
+          >
+            다 봤어요. 고른 사진 보기
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => jump(1)}
+            className="h-11 flex-1 rounded-xl bg-raised text-sm font-medium transition-[background-color,transform] duration-150 ease-soft active:scale-[0.98] active:bg-pressed"
+          >
+            다음
+          </button>
+        )}
       </div>
     </main>
   );

@@ -8,7 +8,13 @@ import { DownloadIcon, PlusIcon, ShareIcon } from "@/app/ui/icons";
 import Overview from "@/app/ui/overview";
 import Review from "@/app/ui/review";
 import { buildGroups } from "@/lib/groups";
-import { MAX_PHOTOS, readPhotos, sortByTime, type Photo } from "@/lib/photos";
+import {
+  kakaoExternalUrl,
+  readInApp,
+  readInAppOnServer,
+  subscribeNothing,
+} from "@/lib/in-app";
+import { isPhotoFile, MAX_PHOTOS, readPhotos, sortByTime, type Photo } from "@/lib/photos";
 import {
   parsePicks,
   readPicksOnServer,
@@ -26,6 +32,8 @@ type Summary = {
   added: number;
   duplicates: number;
   unreadable: number;
+  /** 열지 못한 사진 중 아이폰 HEIC 장수 */
+  heic: number;
 };
 
 /** 지금 크게 보고 있는 자리. null이면 전체 화면. */
@@ -51,7 +59,7 @@ function zipName(count: number): string {
 /** 폰 공유 창으로 한 번에 넘기는 장수 (D13, 가정) */
 const SHARE_LIMIT = 30;
 
-const EMPTY_SUMMARY: Summary = { added: 0, duplicates: 0, unreadable: 0 };
+const EMPTY_SUMMARY: Summary = { added: 0, duplicates: 0, unreadable: 0, heic: 0 };
 const INPUT_ID = "photo-input";
 
 export default function PhotoBoard() {
@@ -72,6 +80,10 @@ export default function PhotoBoard() {
   const groups = useMemo(() => buildGroups(photos), [photos]);
   const inputRef = useRef<HTMLInputElement>(null);
   const thumbUrls = useRef<string[]>([]);
+  const inApp = useSyncExternalStore(subscribeNothing, readInApp, readInAppOnServer);
+  /** 컴퓨터에서 사진 파일을 창 위로 끌고 있는 중인지 */
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
 
   // 화면을 떠날 때 작은 그림이 차지한 메모리를 돌려준다.
   useEffect(() => {
@@ -81,21 +93,30 @@ export default function PhotoBoard() {
     };
   }, []);
 
-  async function handleFiles(fileList: FileList | null) {
-    const files = Array.from(fileList ?? []);
+  async function handleFiles(given: File[]) {
     if (inputRef.current) inputRef.current.value = "";
+    if (given.length === 0 || progress !== null) return;
+
+    const notes: string[] = [];
+    let files = given.filter(isPhotoFile);
+    if (files.length < given.length) {
+      notes.push(
+        `사진이 아닌 파일 ${(given.length - files.length).toLocaleString()}개는 넣지 않았어요`,
+      );
+    }
+    // 넘치는 만큼만 빼고 넣을 수 있는 데까지는 넣는다. (D6)
+    const room = MAX_PHOTOS - photos.length;
+    if (files.length > room) {
+      notes.push(
+        `${MAX_PHOTOS.toLocaleString()}장까지 넣을 수 있어서 ${(
+          files.length - room
+        ).toLocaleString()}장은 넣지 않았어요`,
+      );
+      files = files.slice(0, Math.max(0, room));
+    }
+    setNotice(notes.length > 0 ? notes.join(". ") : null);
     if (files.length === 0) return;
 
-    if (photos.length + files.length > MAX_PHOTOS) {
-      setNotice(
-        `한 번에 ${MAX_PHOTOS.toLocaleString()}장까지 넣을 수 있어요. 지금 ${(
-          photos.length + files.length
-        ).toLocaleString()}장이라서 넣지 않았어요`,
-      );
-      return;
-    }
-
-    setNotice(null);
     if (startedAt.current === null) startedAt.current = Date.now();
     setProgress({ done: 0, total: files.length });
     const knownIds = new Set(photos.map((photo) => photo.id));
@@ -108,6 +129,7 @@ export default function PhotoBoard() {
       added: current.added + files.length,
       duplicates: current.duplicates + result.duplicateCount,
       unreadable: current.unreadable + result.unreadableCount,
+      heic: current.heic + result.heicCount,
     }));
     setProgress(null);
   }
@@ -157,8 +179,9 @@ export default function PhotoBoard() {
     const seconds = secondsSince(startedAt.current);
     setFinished({ count, seconds });
     recordDownload({
-      addedCount: summary.added,
-      duplicateCount: summary.duplicates,
+      // 여러 번 나눠 넣어 3,000을 지나면 기록이 거절되므로 표의 범위 안으로 맞춘다.
+      addedCount: Math.min(summary.added, MAX_PHOTOS),
+      duplicateCount: Math.min(summary.duplicates, MAX_PHOTOS),
       groupCount: similarGroups,
       pickedCount: count,
       elapsedSeconds: seconds,
@@ -214,6 +237,99 @@ export default function PhotoBoard() {
     typeof navigator.canShare === "function" &&
     navigator.canShare({ files: [pickedPhotos[0].file] });
 
+  // 크게 보기와 고른 사진 화면을 브라우저 기록에 한 칸씩 쌓는다.
+  // 폰에서 뒤로 가기를 누르면 사이트를 나가지 않고 그 화면만 닫힌다.
+  const depth = (focusGroup >= 0 ? 1 : 0) + (reviewing ? 1 : 0);
+  const pushed = useRef(0);
+  const skipPop = useRef(false);
+  useEffect(() => {
+    if (depth > pushed.current) {
+      for (let level = pushed.current; level < depth; level += 1) {
+        window.history.pushState({ trippick: level + 1 }, "");
+      }
+    } else if (depth < pushed.current) {
+      skipPop.current = true;
+      window.history.go(depth - pushed.current);
+    }
+    pushed.current = depth;
+  }, [depth]);
+  useEffect(() => {
+    function onPop() {
+      if (skipPop.current) {
+        skipPop.current = false;
+        return;
+      }
+      if (pushed.current === 0) return;
+      pushed.current -= 1;
+      if (reviewing) setReviewing(false);
+      else setSpot(null);
+    }
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  });
+
+  // 크게 보다가 전체 화면으로 돌아오면 방금 보던 묶음이 있는 자리로 간다.
+  const lastGroupId = useRef<string | null>(null);
+  const focusGroupId = focusGroup >= 0 ? groups[focusGroup].id : null;
+  useEffect(() => {
+    if (focusGroupId) {
+      lastGroupId.current = focusGroupId;
+      return;
+    }
+    const groupId = lastGroupId.current;
+    if (!groupId) return;
+    // 브라우저가 뒤로 가기 때 스크롤을 맨 위로 되돌린 다음에 옮긴다.
+    const frame = window.requestAnimationFrame(() => {
+      lastGroupId.current = null;
+      document
+        .querySelector(`[data-group-id="${groupId}"]`)
+        ?.scrollIntoView({ block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusGroupId]);
+
+  // 스크롤 자리는 위에서 직접 정하므로 브라우저가 따로 되돌리지 않게 한다.
+  useEffect(() => {
+    window.history.scrollRestoration = "manual";
+  }, []);
+
+  // 컴퓨터에서는 사진 파일을 창 위로 끌어다 놓아도 된다.
+  useEffect(() => {
+    function hasFiles(event: DragEvent) {
+      return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    }
+    function onEnter(event: DragEvent) {
+      if (!hasFiles(event)) return;
+      dragDepth.current += 1;
+      setDragging(true);
+    }
+    function onOver(event: DragEvent) {
+      if (hasFiles(event)) event.preventDefault();
+    }
+    function onLeave(event: DragEvent) {
+      if (!hasFiles(event)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
+    }
+    function onDrop(event: DragEvent) {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      void handleFiles(Array.from(event.dataTransfer?.files ?? []));
+    }
+    window.addEventListener("dragenter", onEnter);
+    window.addEventListener("dragover", onOver);
+    window.addEventListener("dragleave", onLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onEnter);
+      window.removeEventListener("dragover", onOver);
+      window.removeEventListener("dragleave", onLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  });
+
   function showPhoto(photoId: string) {
     setSpot({ groupId: "", photoId });
     setReviewing(false);
@@ -236,7 +352,7 @@ export default function PhotoBoard() {
         multiple
         className="sr-only"
         disabled={reading}
-        onChange={(event) => handleFiles(event.target.files)}
+        onChange={(event) => handleFiles(Array.from(event.target.files ?? []))}
       />
 
       {reading ? (
@@ -263,6 +379,8 @@ export default function PhotoBoard() {
             inputId={INPUT_ID}
             rememberedCount={pickedIds.length}
             onReset={() => writePicks([])}
+            inApp={inApp}
+            externalUrl={inApp === "kakao" ? kakaoExternalUrl() : ""}
           />
           {notice && <Notice text={notice} />}
         </>
@@ -275,6 +393,7 @@ export default function PhotoBoard() {
           onToggle={togglePick}
           onMove={moveTo}
           onClose={() => setSpot(null)}
+          onDone={() => setReviewing(true)}
         />
       ) : (
         <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-6 pt-5">
@@ -299,6 +418,12 @@ export default function PhotoBoard() {
             {summary.unreadable > 0 &&
               ` 열지 못한 사진 ${summary.unreadable.toLocaleString()}장`}
           </p>
+          {summary.heic > 0 && (
+            <p data-testid="heic-note" className="mt-1 text-xs leading-4 text-muted tabular-nums">
+              아이폰 HEIC 사진 {summary.heic.toLocaleString()}장은 이 브라우저에서 열 수
+              없어요. 아이폰 사파리에서 넣거나 JPG로 바꿔서 넣어 주세요
+            </p>
+          )}
           <p
             data-testid="group-summary"
             className="mt-1 text-[13px] leading-5 text-sub tabular-nums"
@@ -315,7 +440,14 @@ export default function PhotoBoard() {
           {pickedIds.length > pickedPhotos.length && (
             <p data-testid="missing-picks" className="mt-1 text-xs leading-4 text-muted tabular-nums">
               지난번에 고른 사진 중 {(pickedIds.length - pickedPhotos.length).toLocaleString()}
-              장은 아직 넣지 않았어요
+              장은 아직 넣지 않았어요{" "}
+              <button
+                type="button"
+                onClick={() => writePicks(pickedPhotos.map((photo) => photo.id))}
+                className="underline underline-offset-2"
+              >
+                지난 기록 지우기
+              </button>
             </p>
           )}
           {notice && <Notice text={notice} />}
@@ -339,6 +471,16 @@ export default function PhotoBoard() {
         </main>
       )}
 
+      {dragging && !reading && (
+        <div
+          data-testid="drop-hint"
+          className="pointer-events-none fixed inset-0 z-30 grid place-items-center bg-white/90"
+        >
+          <p className="rounded-2xl border-2 border-dashed border-accent px-10 py-8 text-[17px] font-semibold text-accent">
+            여기에 놓으면 사진을 넣어요
+          </p>
+        </div>
+      )}
       {hasPhotos && !reading && (
         <Dock picked={pickedPhotos} onOpen={() => setReviewing(true)} />
       )}

@@ -1,4 +1,5 @@
 import { CheckIcon, HeartIcon, LockIcon } from "@/app/ui/icons";
+import type { InApp } from "@/lib/in-app";
 
 /** 설문에서 나온 걱정(지워질까 봐, 못 믿겠다, 직접 고르고 싶다)에 대한 약속 */
 const PROMISES = [
@@ -48,11 +49,17 @@ export default function Home({
   inputId,
   rememberedCount,
   onReset,
+  inApp,
+  externalUrl,
 }: {
   inputId: string;
   /** 지난번에 고른 장수. 0이면 처음 온 것이다. */
   rememberedCount: number;
   onReset: () => void;
+  /** 카톡 같은 앱 안의 브라우저로 열렸는지 */
+  inApp: InApp;
+  /** 폰의 기본 브라우저로 여는 주소. 없으면 빈 글자 */
+  externalUrl: string;
 }) {
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-6 pt-5">
@@ -93,6 +100,26 @@ export default function Home({
       </ul>
 
       <div className="mt-auto pt-6">
+        {inApp !== "" && (
+          <div
+            data-testid="in-app"
+            className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-raised px-4 py-3 text-[13px] leading-5"
+          >
+            <p>
+              {inApp === "kakao"
+                ? "카카오톡 안에서는 사진 받기가 안 될 수 있어요"
+                : "이 앱 안에서는 사진 받기가 안 될 수 있어요. 메뉴에서 다른 브라우저로 열어 주세요"}
+            </p>
+            {externalUrl && (
+              <a
+                href={externalUrl}
+                className="flex h-9 flex-none items-center rounded-[10px] bg-white px-3 font-medium transition-colors duration-150 ease-soft active:bg-pressed"
+              >
+                다른 브라우저로 열기
+              </a>
+            )}
+          </div>
+        )}
         {rememberedCount > 0 && (
           <div
             data-testid="remembered"
@@ -117,6 +144,9 @@ export default function Home({
         >
           사진 고르기
         </label>
+        <p className="mt-2 hidden text-center text-xs leading-4 text-muted pointer-fine:block">
+          사진 파일을 이 창에 끌어다 놓아도 돼요
+        </p>
         <p className="mt-3 flex items-center justify-center gap-2 text-xs leading-4 text-muted">
           <LockIcon size={16} />
           설치, 가입 없이 바로 써요. 몇 장 골랐는지 숫자만 기록해요

@@ -29,7 +29,17 @@ export type ReadResult = {
   duplicateCount: number;
   /** 브라우저가 열지 못해 건너뛴 장수 (D5) */
   unreadableCount: number;
+  /** 그중 아이폰 HEIC 사진 장수. 크롬 같은 브라우저는 이 형식을 열지 못한다. */
+  heicCount: number;
 };
+
+/** 사진 파일인지 본다. 윈도우에서는 HEIC 파일의 종류가 비어 있어 이름도 같이 본다. */
+export function isPhotoFile(file: File): boolean {
+  return (
+    file.type.startsWith("image/") ||
+    /\.(jpe?g|png|heic|heif|webp|gif|avif|bmp)$/i.test(file.name)
+  );
+}
 
 /** 한 번에 넣을 수 있는 장수 (D6) */
 export const MAX_PHOTOS = 3000;
@@ -167,6 +177,7 @@ export async function readPhotos(
   const photos: Photo[] = [];
   let duplicateCount = 0;
   let unreadableCount = 0;
+  let heicCount = 0;
   let next = 0;
   let done = 0;
 
@@ -194,6 +205,7 @@ export async function readPhotos(
         }
       } catch {
         unreadableCount += 1;
+        if (/\.(heic|heif)$/i.test(file.name)) heicCount += 1;
       }
       done += 1;
       onProgress(done, files.length);
@@ -201,5 +213,5 @@ export async function readPhotos(
   }
 
   await Promise.all(Array.from({ length: Math.min(WORKERS, files.length) }, worker));
-  return { photos, duplicateCount, unreadableCount };
+  return { photos, duplicateCount, unreadableCount, heicCount };
 }

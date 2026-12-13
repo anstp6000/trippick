@@ -16,6 +16,10 @@ export type Group = {
 export const SIMILAR_BITS = 10;
 /** 찍은 시각이 이만큼 벌어지면 닮았어도 다른 장면으로 본다. (가정: 30분) */
 const MAX_GAP_MS = 30 * 60 * 1000;
+/** 여러 폰의 사진이 시간 순으로 섞여도 묶이도록 바로 앞 몇 장까지 견주어 본다. */
+const LOOK_BACK = 4;
+/** 바로 앞 사진이 아닐 때는 이 시간 안에 찍은 사진만 같은 묶음으로 본다. (가정: 5분) */
+const LOOK_BACK_GAP_MS = 5 * 60 * 1000;
 /** 묶음에서 가장 또렷한 사진보다 이 비율 아래면 흔들린 사진으로 표시한다. (가정: 40%) */
 const BLURRY_RATIO = 0.4;
 
@@ -50,7 +54,8 @@ function finish(photos: Photo[], timeUnknown: boolean): Group {
 
 /**
  * 사진을 묶음으로 나눈다.
- * 1) 찍은 시각을 아는 사진은 시간 순으로 놓고, 바로 앞 사진과 닮았으면 같은 묶음에 넣는다.
+ * 1) 찍은 시각을 아는 사진은 시간 순으로 놓고, 바로 앞 몇 장 중 가장 닮은 사진의 묶음에 넣는다.
+ *    두 폰으로 같은 장면을 번갈아 찍어도 한 묶음이 된다.
  * 2) 찍은 시각을 모르는 사진(카톡으로 받은 사진 등)은 가장 닮은 사진의 묶음에 붙인다. (D8)
  * 3) 붙일 곳이 없으면 따로 모아 이름 순으로 놓고 같은 방법으로 묶는다.
  */
@@ -63,14 +68,20 @@ export function buildGroups(photos: Photo[]): Group[] {
   const timedGroups: Photo[][] = [];
   const home = new Map<string, Photo[]>();
   timed.forEach((photo, index) => {
-    const previous = timed[index - 1];
-    const current = timedGroups[timedGroups.length - 1];
-    if (
-      previous &&
-      current &&
-      photo.takenAt - previous.takenAt <= MAX_GAP_MS &&
-      patternDistance(previous, photo) <= SIMILAR_BITS
-    ) {
+    let nearest: Photo | null = null;
+    let nearestDistance = SIMILAR_BITS + 1;
+    for (let back = 1; back <= LOOK_BACK && index - back >= 0; back += 1) {
+      const candidate = timed[index - back];
+      const gap = photo.takenAt - candidate.takenAt;
+      if (gap > (back === 1 ? MAX_GAP_MS : LOOK_BACK_GAP_MS)) break;
+      const distance = patternDistance(candidate, photo);
+      if (distance < nearestDistance) {
+        nearest = candidate;
+        nearestDistance = distance;
+      }
+    }
+    const current = nearest ? home.get(nearest.id) : undefined;
+    if (current) {
       current.push(photo);
       home.set(photo.id, current);
     } else {

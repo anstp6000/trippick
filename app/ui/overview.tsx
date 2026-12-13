@@ -46,6 +46,7 @@ export default function Overview({
                 <li
                   key={group.id}
                   data-testid="group-tile"
+                  data-group-id={group.id}
                   data-count={count}
                   data-picked={pickedHere}
                   className="relative"
@@ -69,6 +70,8 @@ export default function Overview({
                     <img
                       src={lead.thumbUrl}
                       alt={lead.name}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                     {count > 1 && (
